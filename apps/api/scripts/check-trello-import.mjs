@@ -9,10 +9,7 @@ const databaseRequire = createRequire(new URL('../../../packages/database/packag
 const { PGlite } = databaseRequire('@electric-sql/pglite');
 const { drizzle } = databaseRequire('drizzle-orm/pglite');
 const { TrelloImportService } = await import('../dist/modules/boards/trello/trello-import.service.js');
-const { UsageService } = await import('../dist/modules/billing/services/usage.service.js');
-const { UsageRepository } = await import('../dist/modules/billing/data/usage.repository.js');
-const { BillingRepository } = await import('../dist/modules/billing/data/billing.repository.js');
-const { BillingPolicy } = await import('../dist/modules/billing/policies/billing.policy.js');
+const { WorkspaceRoleService } = await import('../dist/common/services/workspace-role.service.js');
 const database = new PGlite();
 const db = drizzle(database);
 const migrations = new URL('../../../packages/database/src/migrations/', import.meta.url);
@@ -20,8 +17,8 @@ const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migratio
 const workspaceId = randomUUID();
 const userId = randomUUID();
 const events = [];
-const usage = new UsageService(new UsageRepository(db), new BillingRepository(db), new BillingPolicy());
-const importer = new TrelloImportService(db, usage, { publishBoardCreated: (event) => events.push(event) });
+const roles = new WorkspaceRoleService(db);
+const importer = new TrelloImportService(db, roles, { publishBoardCreated: (event) => events.push(event) });
 const fixture = {
   id: 'source', name: 'Import integration test', desc: 'Original description',
   lists: [{ id: 'l1', name: 'To do', pos: 200 }, { id: 'l2', name: 'Done', pos: 100 }],
@@ -58,9 +55,9 @@ try {
   await database.exec('ALTER TABLE checklist_items DROP CONSTRAINT import_test_failure');
   await importer.importBoard(workspaceId, userId, fixture);
   await importer.importBoard(workspaceId, userId, fixture);
-  await assert.rejects(importer.importBoard(workspaceId, userId, fixture), (error) => error.code === 'BILLING.LIMIT_REACHED');
-  assert.equal((await database.query('SELECT * FROM boards')).rows.length, 3);
-  console.log('Trello integration passed: preview, mapping, membership, plan limits and atomic rollback.');
+  await importer.importBoard(workspaceId, userId, fixture);
+  assert.equal((await database.query('SELECT * FROM boards')).rows.length, 4);
+  console.log('Trello integration passed: preview, mapping, membership, unrestricted board count and atomic rollback.');
 } finally {
   await database.close();
 }

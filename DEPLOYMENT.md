@@ -11,6 +11,18 @@ speaks the same `postgresql://` URL the Drizzle driver already uses.
 
 ## One-time setup (browser, ~20 min)
 
+### Project 300 subscription-free update
+
+Payment flows and subscription restrictions have been removed. Existing billing
+tables and migration history remain intact; this update adds no database migration.
+Deploy the API before the web when releasing the update. If Render uses a manual
+build-command override, remove its obsolete `pnpm --filter @repo/plans build` step.
+The current command is defined in [render.yaml](render.yaml); the API no longer
+requires Stripe configuration. Do not reset the production database.
+
+See [Project 300 readiness](docs/project-300-readiness.md) for check coverage,
+submission dates, and remaining browser/provider acceptance gaps.
+
 ### 1. GitHub
 - Push the repo: `git remote -v` should show your origin; run
   `git push -u origin main` if not.

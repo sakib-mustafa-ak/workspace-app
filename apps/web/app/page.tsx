@@ -1,13 +1,4 @@
 import Link from 'next/link';
-import {
-  PLAN_FEATURE_BY_ID,
-  PLAN_FEATURE_SHORT_LABEL,
-  PLAN_LABELS,
-  PLAN_LIMITS,
-  PLAN_SHORT_DESCRIPTION,
-  PRICED_PLAN_IDS,
-  PRICED_PLAN_MONTHLY_PRICE_CENTS,
-} from '@repo/plans';
 import { WorkspaceLogo } from '@/components/workspace-logo';
 import { SiteFooter } from '@/components/site-footer';
 import { ThemeSwitch } from '@/components/theme-switch';
@@ -52,13 +43,6 @@ const features = [
     body: 'Changes are recorded against the workspace. Teams that need oversight can export their audit log at any time.',
   },
 ];
-
-function formatPrice(planId: 'PRO' | 'TEAM' | 'FREE') {
-  if (planId === 'FREE') return '$0';
-  const cents = PRICED_PLAN_MONTHLY_PRICE_CENTS[planId];
-  if (cents === 0) return 'Not yet priced';
-  return `$${(cents / 100).toFixed(0)}`;
-}
 
 export default function LandingPage() {
   return (
@@ -144,80 +128,13 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section className="border-b border-surface-800/70" id="pricing">
+        <section className="border-b border-surface-800/70" aria-labelledby="access-title">
           <div className="mx-auto w-full max-w-6xl px-6 py-20 sm:px-10">
-            <p className="mb-2 text-xs font-medium uppercase tracking-[0.22em] text-surface-500">
-              Pricing
-            </p>
-            <h2 className="max-w-xl text-3xl font-bold tracking-tight sm:text-4xl">
-              Start free. Grow when the work does.
-            </h2>
-            <p className="mt-3 max-w-xl text-sm text-surface-400">
-              Plans and limits are read from the same source that enforces them
-              in the app, so what you see here is what your workspace allows.
-            </p>
-
-            <div className="mt-12 grid gap-6 md:grid-cols-3">
-              {([...PRICED_PLAN_IDS, 'FREE'] as const).map((planId) => {
-                const limits = PLAN_LIMITS[planId];
-                const isFree = planId === 'FREE';
-                return (
-                  <div
-                    key={planId}
-                    className={`flex flex-col rounded-2xl border p-6 ${
-                      isFree
-                        ? 'border-surface-800 bg-surface-900/40'
-                        : 'border-primary-600/40 bg-surface-900'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-semibold">{PLAN_LABELS[planId]}</h3>
-                      <span className="text-xs font-medium uppercase tracking-wide text-surface-500">
-                        {isFree ? 'Everyone' : 'Scaled'}
-                      </span>
-                    </div>
-                    <p className="mt-2 h-10 text-sm leading-relaxed text-surface-400">
-                      {PLAN_SHORT_DESCRIPTION[planId]}
-                    </p>
-                    <div className="mt-4 text-3xl font-bold">
-                      {formatPrice(planId)}
-                      <span className="text-sm font-normal text-surface-500"> / month</span>
-                    </div>
-                    <ul className="mt-6 flex-1 space-y-2 text-sm text-surface-300">
-                      <li>
-                        {limits.boards === null ? 'Unlimited' : `${limits.boards} active`} boards
-                      </li>
-                      <li>{limits.members === null ? 'Unlimited' : `${limits.members}`} members</li>
-                      <li>
-                        {limits.ownedWorkspaces === null
-                          ? 'Unlimited workspaces'
-                          : `${limits.ownedWorkspaces} owned workspace`}
-                      </li>
-                      {PLAN_FEATURE_BY_ID[planId].length > 0 ? (
-                        <li className="text-surface-400">
-                          {PLAN_FEATURE_BY_ID[planId].map((f) => PLAN_FEATURE_SHORT_LABEL[f]).join(', ')}
-                        </li>
-                      ) : (
-                        <li className="text-surface-500">Essential collaboration</li>
-                      )}
-                    </ul>
-                    <Link
-                      href="/auth/register"
-                      className={`mt-8 rounded-lg px-4 py-2.5 text-center text-sm font-medium transition-all ${
-                        isFree
-                          ? 'border border-surface-700 text-surface-200 hover:border-surface-600'
-                          : 'bg-primary-600 text-white  hover:bg-primary-500'
-                      }`}
-                    >
-                      {formatPrice(planId) === 'Not yet priced' ? 'Get early access' : 'Choose this'}
-                    </Link>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="mt-6 text-xs text-surface-500">
-              Pro and Team are not yet open for billing. Prices shown are placeholders until
-              confirmed.
+            <h2 id="access-title" className="max-w-xl text-3xl font-bold tracking-tight sm:text-4xl">Collaboration without subscriptions.</h2>
+            <p className="mt-4 max-w-2xl text-sm leading-relaxed text-surface-400">
+              Create workspaces, boards, and tasks without paid tiers or subscription limits.
+              Team roles and board permissions still decide who can see and edit your work.
+              No payment details are required.
             </p>
           </div>
         </section>

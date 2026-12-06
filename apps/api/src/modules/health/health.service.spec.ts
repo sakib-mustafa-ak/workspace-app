@@ -33,7 +33,6 @@ describe('HealthService', () => {
     db.execute.mockResolvedValueOnce([]);
     config.get.mockImplementation((key: string) => {
       if (key === 'storage.driver') return 's3';
-      if (key === 'billing.stripeSecretKey') return 'secret';
       if (key === 'mail.provider') return 'resend';
       if (key === 'mail.apiKey') return 'key';
       return undefined;
@@ -71,12 +70,11 @@ describe('HealthService', () => {
     expect(storage?.provider).toBe('local');
   });
 
-  it('reports billing and email as configured vs fallback', async () => {
+  it('reports storage and email as configured vs fallback', async () => {
     config.get.mockImplementation((key: string) => {
       if (key === 'storage.driver') return 'vercel-blob';
       if (key === 'mail.provider') return 'resend';
       if (key === 'mail.apiKey') return 'key';
-      if (key === 'billing.stripeSecretKey') return undefined;
       return undefined;
     });
     await createService();
@@ -87,8 +85,6 @@ describe('HealthService', () => {
     );
     expect(byName.email.configured).toBe(true);
     expect(byName.email.provider).toBe('resend');
-    expect(byName.billing.configured).toBe(false);
-    expect(byName.billing.provider).toBe('not configured');
   });
   it.each([true, false])(
     'reports Gmail credential presence without exposing secrets (%s)',

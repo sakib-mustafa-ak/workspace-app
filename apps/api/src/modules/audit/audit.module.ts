@@ -1,3 +1,4 @@
+import { AuditExportController } from './controllers/audit-export.controller';
 import { Module } from '@nestjs/common';
 
 import { WorkspacesModule } from '../workspaces/workspaces.module';
@@ -27,7 +28,7 @@ import { CanvasAuditHandler } from './handlers/canvas-audit.handler';
     UploadsModule,
     CanvasModule,
   ],
-  controllers: [AuditController],
+  controllers: [AuditController, AuditExportController],
   providers: [
     AuditService,
     AuditRepository,

@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useState,
+  useSyncExternalStore,
   useCallback,
   type ReactNode,
 } from 'react';
@@ -15,16 +16,26 @@ import {
   login as apiLogin,
   register as apiRegister,
   logout as apiLogout,
-  getStoredUser,
   storeUser,
-  clearSession,
   type User,
 } from '@/lib/auth';
+import { clearCredentials, sessionRevision } from '@/lib/session-credentials';
+import { AuthSession } from '@/lib/auth-session';
 import { workspacesApi } from '@/lib/workspaces';
+
+const session = new AuthSession({
+  loadUser: getMe,
+  getAccessToken: () => localStorage.getItem('accessToken'),
+  persistUser: storeUser,
+  clearCredentials: () => clearCredentials(false),
+  getSessionRevision: sessionRevision,
+});
+const serverSnapshot = { user: null, loading: true, error: null };
 
 type AuthContextType = {
   user: User | null;
   loading: boolean;
+  error: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, name: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -34,40 +45,28 @@ type AuthContextType = {
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { user, loading, error } = useSyncExternalStore(session.subscribe, session.getSnapshot, () => serverSnapshot);
+  const [signingOut, setSigningOut] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
-    const token =
-      typeof window !== 'undefined'
-        ? localStorage.getItem('accessToken')
-        : null;
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-
-    const stored = getStoredUser();
-    if (stored) setUser(stored);
-
-    getMe()
-      .then((u) => {
-        setUser(u);
-        storeUser(u);
-      })
-      .catch(() => {
-        clearSession();
-        setUser(null);
-      })
-      .finally(() => setLoading(false));
+    void session.initialize();
+    const onInvalid = () => session.clear();
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === 'authSessionId' || (event.key === 'accessToken' && event.newValue === null) || event.key === null)) void session.credentialsChanged();
+    };
+    window.addEventListener('auth:session-invalid', onInvalid);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('auth:session-invalid', onInvalid);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const login = useCallback(
     async (email: string, password: string) => {
       const res = await apiLogin(email, password);
-      setUser(res.user);
-      storeUser(res.user);
+      session.accept(res.user);
 
       if (!res.user.emailVerifiedAt) {
         router.push('/auth/check-email');
@@ -79,34 +78,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [router],
   );
 
-  const refreshUser = useCallback(async () => {
-    try {
-      const u = await getMe();
-      setUser(u);
-      storeUser(u);
-    } catch {
-      // handled
-    }
-  }, []);
+  const refreshUser = session.refresh;
 
   const register = useCallback(
     async (email: string, password: string, name: string) => {
       const res = await apiRegister(email, password, name);
-      setUser(res.user);
-      storeUser(res.user);
+      session.accept(res.user);
       router.push('/auth/check-email');
     },
     [router],
   );
 
   const logout = useCallback(async () => {
-    await apiLogout();
-    setUser(null);
+    if (signingOut) return;
+    setSigningOut(true);
+    const pending = apiLogout();
+    session.clear();
     router.push('/auth/login');
-  }, [router]);
+    await pending;
+    setSigningOut(false);
+  }, [router, signingOut]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, error, login, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -7,6 +7,9 @@
     "lint": "turbo run lint",
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "check-types": "turbo run check-types",
+    "test:web-session": "bun test tests/web",
+    "test:subscription-free": "bun tests/integration/subscription-free.ts",
+    "test:retirement": "bun test tests/retirement.test.ts",
     "prepare": "husky"
   },
   "devDependencies": {

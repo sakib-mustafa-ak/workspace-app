@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
+import { useAuth } from '@/contexts/auth-context';
 import { Loader2, Laptop, Shield } from 'lucide-react';
 import { useToast } from '@/contexts/toast-context';
 
@@ -16,6 +17,7 @@ type Session = {
 };
 
 export function SecurityTab() {
+  const { refreshUser } = useAuth();
   const [currentPw, setCurrentPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -42,6 +44,7 @@ export function SecurityTab() {
     setSaving(true);
     try {
       await api.post('/auth/change-password', { currentPassword: currentPw, newPassword: newPw });
+      await refreshUser();
       setPwSuccess(true);
       setCurrentPw(''); setNewPw(''); setConfirmPw('');
     } catch (err: unknown) {

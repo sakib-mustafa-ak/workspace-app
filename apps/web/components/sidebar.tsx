@@ -6,6 +6,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '@/contexts/auth-context';
 import { useTheme } from '@/hooks/use-theme';
 import { api } from '@/lib/api';
+import { clearSession } from '@/lib/auth';
 import { workspacesApi, type Workspace } from '@/lib/workspaces';
 import { boardsApi, type Board } from '@/lib/boards';
 import { notificationsApi } from '@/lib/notifications';
@@ -235,9 +236,7 @@ export function Sidebar() {
   }, []);
 
   const handleExitImpersonation = useCallback(() => {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
+    clearSession();
     localStorage.removeItem('impersonatingUserId');
     router.push('/auth/login');
   }, [router]);

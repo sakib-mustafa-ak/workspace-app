@@ -53,14 +53,12 @@ const sections = [
     ),
   },
   {
-    title: '5. Payments and billing',
+    title: '5. Access to features',
     body: (
       <>
-        Paid features are billed as a subscription and processed by Stripe. Your use of
-        Stripe’s payment services is also governed by Stripe’s own terms of service and
-        privacy policy. If you cancel, access to paid features ends at the end of the
-        current billing period. Unpaid or overdue invoices may result in limited access to
-        paid features.
+        Workspace OS does not charge subscription fees or require payment details.
+        Available features are not restricted by paid tiers. Workspace roles and board
+        permissions still control access to your team’s content.
       </>
     ),
   },

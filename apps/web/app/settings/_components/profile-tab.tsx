@@ -1,10 +1,12 @@
 'use client';
 
+import { useAuth } from '@/contexts/auth-context';
 import { useState, useEffect } from 'react';
 import { usersApi, type UserProfile } from '@/lib/users';
 import { Save, Loader2 } from 'lucide-react';
 
 export function ProfileTab() {
+  const { refreshUser } = useAuth();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [name, setName] = useState('');
   const [bio, setBio] = useState('');
@@ -30,6 +32,7 @@ export function ProfileTab() {
         bio: bio.trim() || null,
       });
       if (profile) setProfile({ ...profile, ...updated });
+      await refreshUser();
       setSaved(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Update failed');

@@ -1,7 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { Db } from '@repo/database';
 import { boards, boardColumns, tasks, checklistItems } from '@repo/database';
-import { UsageService } from '../../billing/services/usage.service';
+import { WorkspaceRoleService } from '../../../common/services/workspace-role.service';
 import { BoardsEventBus } from '../events/boards.events';
 import { TrelloImportService } from './trello-import.service';
 function trelloFixture() {
@@ -61,26 +61,25 @@ function setup() {
     .mockImplementation(
       async (run: (executor: typeof tx) => Promise<unknown>) => run(tx),
     );
-  const usage = {
+  const roles = {
     requireWorkspaceRole: jest.fn().mockResolvedValue(undefined),
-    assertCanCreateBoard: jest.fn().mockResolvedValue(undefined),
   };
   const events = { publishBoardCreated: jest.fn() };
   const service = new TrelloImportService(
     { transaction } as unknown as Db,
-    usage as unknown as UsageService,
+    roles as unknown as WorkspaceRoleService,
     events as unknown as BoardsEventBus,
   );
-  return { service, usage, events, tx, transaction, writes, forUpdate };
+  return { service, roles, events, tx, transaction, writes, forUpdate };
 }
 
 describe('Trello import service', () => {
   it('previews without transactions or writes', async () => {
-    const { service, transaction, usage } = setup();
+    const { service, transaction, roles } = setup();
     expect(
       await service.preview('workspace', 'user', trelloFixture()),
     ).toMatchObject({ cardCount: 2 });
-    expect(usage.requireWorkspaceRole).toHaveBeenCalledWith(
+    expect(roles.requireWorkspaceRole).toHaveBeenCalledWith(
       'workspace',
       'user',
       'EDITOR',
@@ -138,24 +137,19 @@ describe('Trello import service', () => {
   });
 
   it('rejects unauthorized users before starting a transaction', async () => {
-    const { service, usage, transaction } = setup();
-    usage.requireWorkspaceRole.mockRejectedValue(new ForbiddenException());
+    const { service, roles, transaction } = setup();
+    roles.requireWorkspaceRole.mockRejectedValue(new ForbiddenException());
     await expect(
       service.importBoard('workspace', 'viewer', trelloFixture()),
     ).rejects.toThrow(ForbiddenException);
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  it('rejects plan limits before inserting anything', async () => {
-    const { service, usage, writes, events } = setup();
-    usage.assertCanCreateBoard.mockRejectedValue(
-      new ForbiddenException('Board limit reached'),
-    );
-    await expect(
-      service.importBoard('workspace', 'user', trelloFixture()),
-    ).rejects.toThrow('Board limit');
-    expect(writes).toHaveLength(0);
-    expect(events.publishBoardCreated).not.toHaveBeenCalled();
+  it('imports repeatedly beyond the former three-board quota', async () => {
+    const { service, events } = setup();
+    for (let i = 0; i < 4; i++)
+      await service.importBoard('workspace', 'user', trelloFixture());
+    expect(events.publishBoardCreated).toHaveBeenCalledTimes(4);
   });
 
   it('propagates write failures through the transaction and does not publish events', async () => {

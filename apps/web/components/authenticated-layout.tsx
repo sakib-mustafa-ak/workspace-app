@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { X } from "lucide-react";
-import { AuthProvider, useAuth } from "@/contexts/auth-context";
+import { useAuth } from "@/contexts/auth-context";
 import {
   WorkbenchActivityBar,
   WorkbenchStatusBar,
@@ -25,11 +25,9 @@ import type { WorkbenchLayout } from "@/lib/workbench-layout";
 
 export function AuthenticatedLayout({ children }: { children: ReactNode }) {
   return (
-    <AuthProvider>
       <VerifiedAccess>
         <WorkbenchShell>{children}</WorkbenchShell>
       </VerifiedAccess>
-    </AuthProvider>
   );
 }
 
@@ -377,13 +375,19 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
 }
 
 function VerifiedAccess({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, error, refreshUser } = useAuth();
   const router = useRouter();
   useEffect(() => {
-    if (loading) return;
+    if (loading || error) return;
     if (!user) router.replace("/auth/login");
     else if (!user.emailVerifiedAt) router.replace("/auth/check-email");
-  }, [user, loading, router]);
+  }, [user, loading, error, router]);
+  if (error && !user) return (
+    <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center text-sm text-surface-300">
+      <p>{error}</p>
+      <button onClick={() => void refreshUser()} className="gold-accent rounded-lg px-4 py-2">Retry account check</button>
+    </div>
+  );
   if (loading || !user?.emailVerifiedAt)
     return (
       <div

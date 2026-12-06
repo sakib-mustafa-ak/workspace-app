@@ -14,7 +14,7 @@ import {
   type NewTaskRow,
   type NewChecklistItemRow,
 } from '@repo/database';
-import { UsageService } from '../../billing/services/usage.service';
+import { WorkspaceRoleService } from '../../../common/services/workspace-role.service';
 import { BoardsEventBus } from '../events/boards.events';
 import { parseTrelloBoard } from './trello-parser';
 
@@ -22,20 +22,20 @@ import { parseTrelloBoard } from './trello-parser';
 export class TrelloImportService {
   constructor(
     @Inject(DATABASE) private readonly db: Db,
-    @Inject(UsageService) private readonly usage: UsageService,
+    @Inject(WorkspaceRoleService) private readonly roles: WorkspaceRoleService,
     @Inject(BoardsEventBus) private readonly events: BoardsEventBus,
   ) {}
 
   async preview(workspaceId: string, userId: string, input: unknown) {
-    await this.usage.requireWorkspaceRole(workspaceId, userId, 'EDITOR');
+    await this.roles.requireWorkspaceRole(workspaceId, userId, 'EDITOR');
     return parseTrelloBoard(input).preview;
   }
 
   async importBoard(workspaceId: string, userId: string, input: unknown) {
-    await this.usage.requireWorkspaceRole(workspaceId, userId, 'EDITOR');
+    await this.roles.requireWorkspaceRole(workspaceId, userId, 'EDITOR');
     const parsed = parseTrelloBoard(input);
     const board = await this.db.transaction(async (tx) => {
-      // Serialize imports to this workspace before checking quota and position.
+      // Serialize imports to this workspace before allocating a board position.
       await tx
         .select({ id: workspaces.id })
         .from(workspaces)
@@ -43,8 +43,7 @@ export class TrelloImportService {
         .for('update');
       // Keep these reads on the transaction connection: taking another pool
       // connection while imports wait on the workspace lock can exhaust it.
-      await this.usage.requireWorkspaceRole(workspaceId, userId, 'EDITOR', tx);
-      await this.usage.assertCanCreateBoard(workspaceId, tx);
+      await this.roles.requireWorkspaceRole(workspaceId, userId, 'EDITOR', tx);
       const [last] = await tx
         .select({
           position: sql<number>`coalesce(max(${boards.position}), -1)`,

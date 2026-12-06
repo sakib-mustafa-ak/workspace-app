@@ -40,10 +40,6 @@ export const adminApi = {
     api.get<AdminWorkspace[]>(
       `/admin/workspaces?query=${encodeURIComponent(query)}`,
     ),
-  getWorkspaceSubscription: (workspaceId: string) =>
-    api.get<{ plan: string; status: string }>(
-      `/admin/workspaces/${workspaceId}/subscription`,
-    ),
   impersonate: (userId: string) =>
     api.post<{ token: string; expiresInSeconds: number; user: AdminUser }>(
       `/admin/users/${userId}/impersonate`,

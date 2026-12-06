@@ -77,7 +77,6 @@ export class HealthService {
             Boolean(this.config.get(`mail.gmail.${key}`)),
           )
         : mailProvider === 'resend' && Boolean(this.config.get('mail.apiKey'));
-    const stripeKey = this.config.get<string>('billing.stripeSecretKey');
 
     return [
       {
@@ -89,11 +88,6 @@ export class HealthService {
         name: 'email',
         configured: mailConfigured,
         provider: mailProvider,
-      },
-      {
-        name: 'billing',
-        configured: Boolean(stripeKey),
-        provider: stripeKey ? 'stripe' : 'not configured',
       },
     ];
   }

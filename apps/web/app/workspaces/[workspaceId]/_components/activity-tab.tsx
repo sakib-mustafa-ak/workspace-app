@@ -1,12 +1,12 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { workspacesApi, type AuditEvent } from '@/lib/workspaces';
-import { billingApi } from '@/lib/billing';
+import { auditApi } from '@/lib/audit';
 import { History, Download } from 'lucide-react';
 import { SkeletonBlock } from '@/components/skeleton';
 import { useToast } from '@/contexts/toast-context';
 
-export function ActivityTabContent({ workspaceId, plan }: { workspaceId: string; plan: 'FREE' | 'PRO' | 'TEAM' }) {
+export function ActivityTabContent({ workspaceId, canExport }: { workspaceId: string; canExport: boolean }) {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -40,16 +40,16 @@ export function ActivityTabContent({ workspaceId, plan }: { workspaceId: string;
   return (
     <div className="p-6">
       <h2 className="mb-4 text-sm font-semibold">Recent activity</h2>
-      {plan === 'TEAM' && (
+      {canExport && (
         <div className="mb-4 flex gap-2">
           <button
-            onClick={() => billingApi.exportAudit(workspaceId, 'csv').catch(() => toast.error('Export failed.'))}
+            onClick={() => auditApi.exportAudit(workspaceId, 'csv').catch(() => toast.error('Export failed.'))}
             className="flex items-center gap-1.5 rounded-lg border border-surface-700 px-3 py-1.5 text-xs text-surface-300 hover:border-primary-600 hover:text-primary-300"
           >
             <Download size={13} /> Export CSV
           </button>
           <button
-            onClick={() => billingApi.exportAudit(workspaceId, 'json').catch(() => toast.error('Export failed.'))}
+            onClick={() => auditApi.exportAudit(workspaceId, 'json').catch(() => toast.error('Export failed.'))}
             className="flex items-center gap-1.5 rounded-lg border border-surface-700 px-3 py-1.5 text-xs text-surface-300 hover:border-primary-600 hover:text-primary-300"
           >
             <Download size={13} /> Export JSON

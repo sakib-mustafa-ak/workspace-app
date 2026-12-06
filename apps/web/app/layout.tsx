@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import Script from 'next/script';
 import { cookies } from 'next/headers';
 import './globals.css';
+import { AuthProvider } from '@/contexts/auth-context';
 import { ToastProvider } from '@/contexts/toast-context';
 import { NotificationListener } from '@/components/notification-listener';
 
@@ -62,8 +63,10 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: themeScript }}
         />
         <ToastProvider>
-          {children}
-          <NotificationListener />
+          <AuthProvider>
+            {children}
+            <NotificationListener />
+          </AuthProvider>
         </ToastProvider>
       </body>
     </html>

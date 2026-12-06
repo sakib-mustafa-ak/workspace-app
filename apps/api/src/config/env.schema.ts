@@ -96,15 +96,6 @@ export const envSchema = z.object({
   // Error tracking. When SENTRY_DSN is set, runtimes capture exceptions to
   // Sentry; when absent, error tracking is disabled and the app runs normally.
   SENTRY_DSN: z.string().url().optional(),
-
-  // Stripe billing (Phase 3). All optional at boot — billing simply stays
-  // "not configured" — EXCEPT the pair rule enforced in the superRefine
-  // below: a secret key must ship with a webhook secret, or signature
-  // verification can never work.
-  STRIPE_SECRET_KEY: z.string().optional(),
-  STRIPE_WEBHOOK_SECRET: z.string().optional(),
-  STRIPE_PRICE_PRO_MONTHLY: z.string().optional(),
-  STRIPE_PRICE_TEAM_MONTHLY: z.string().optional(),
 });
 
 // Cross-field rule: the s3 driver is useless (and fails at first upload,
@@ -226,15 +217,6 @@ export const envSchemaWithRefinements = envSchema.superRefine((env, ctx) => {
       path: ['BLOB_READ_WRITE_TOKEN'],
       message:
         'BLOB_READ_WRITE_TOKEN is required when STORAGE_DRIVER=vercel-blob.',
-    });
-  }
-
-  if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['STRIPE_WEBHOOK_SECRET'],
-      message:
-        'STRIPE_WEBHOOK_SECRET is required when STRIPE_SECRET_KEY is set.',
     });
   }
 });

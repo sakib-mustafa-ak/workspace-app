@@ -26,7 +26,7 @@ const sections = [
       <>
         We use this information to run the Service: to authenticate you, to store and share the
         content you work on with the teammates you grant access to, to send transactional email
-        such as verification and password-reset messages, to process payments for paid features,
+        such as verification and password-reset messages,
         and to keep the Service secure and functioning.
       </>
     ),
@@ -36,9 +36,8 @@ const sections = [
     body: (
       <>
         Workspace OS relies on a small number of partners to deliver the Service. Email is sent
-        through Resend. Payments are processed through Stripe, and your use of Stripe is governed
-        by Stripe’s privacy policy. Files you upload are stored with the storage provider that
-        your deployment is configured to use. These partners process data on our behalf and only
+        through the configured transactional email provider. Files you upload are stored
+        with the storage provider that your deployment is configured to use. These partners process data on our behalf and only
         for the purpose of providing these services.
       </>
     ),

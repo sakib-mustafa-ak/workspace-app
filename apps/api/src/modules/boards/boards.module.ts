@@ -1,3 +1,4 @@
+import { WorkspaceRoleService } from '../../common/services/workspace-role.service';
 import { Module } from '@nestjs/common';
 
 import { BoardsController } from './controllers/boards.controller';
@@ -16,6 +17,7 @@ import { TrelloImportService } from './trello/trello-import.service';
   providers: [
     BoardsService,
     TrelloImportService,
+    WorkspaceRoleService,
     BoardsRepository,
     BoardColumnsRepository,
     BoardPolicy,

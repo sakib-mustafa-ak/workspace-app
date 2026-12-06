@@ -1,3 +1,4 @@
+import { beginSession, clearCredentials } from './session-credentials';
 import { api } from './api';
 import { recordRecentProfile } from './recent-profiles';
 
@@ -32,6 +33,7 @@ export async function login(
     email,
     password,
   });
+  beginSession();
   localStorage.setItem('accessToken', data.tokens.accessToken);
   localStorage.setItem('refreshToken', data.tokens.refreshToken);
   recordRecentProfile({ id: data.user.id, displayName: data.user.displayName ?? '', email: data.user.email });
@@ -48,6 +50,7 @@ export async function register(
     password,
     displayName,
   });
+  beginSession();
   localStorage.setItem('accessToken', data.tokens.accessToken);
   localStorage.setItem('refreshToken', data.tokens.refreshToken);
   recordRecentProfile({ id: data.user.id, displayName: data.user.displayName ?? '', email: data.user.email });
@@ -55,19 +58,18 @@ export async function register(
 }
 
 export async function logout(): Promise<void> {
+  const refreshToken = localStorage.getItem('refreshToken');
   try {
-    const refreshToken = localStorage.getItem('refreshToken');
     await api.post('/auth/logout', refreshToken ? { refreshToken } : {});
   } catch {
     // handled
   } finally {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
+    if (localStorage.getItem('refreshToken') === refreshToken) clearSession();
   }
 }
 
 export async function getMe(): Promise<User> {
-  return api.get<User>('/auth/me');
+  return api.get<User>('/auth/me', { signal: AbortSignal.timeout(20_000) });
 }
 
 export function getStoredUser(): User | null {
@@ -82,13 +84,13 @@ export function getStoredUser(): User | null {
 }
 
 export function storeUser(user: User): void {
+  const previous = getStoredUser();
+  if (previous && previous.id !== user.id) beginSession();
   localStorage.setItem('user', JSON.stringify(user));
 }
 
 export function clearSession(): void {
-  localStorage.removeItem('accessToken');
-  localStorage.removeItem('refreshToken');
-  localStorage.removeItem('user');
+  clearCredentials();
 }
 
 export async function requestVerification(email: string): Promise<void> {

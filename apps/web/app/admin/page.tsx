@@ -19,7 +19,7 @@ import {
   type AdminAuditFilters,
 } from '@/lib/admin';
 import { useAuth } from '@/contexts/auth-context';
-import { storeUser } from '@/lib/auth';
+import { storeUser, clearSession } from '@/lib/auth';
 
 type Tab = 'users' | 'workspaces' | 'audit';
 
@@ -61,9 +61,6 @@ export default function AdminPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [workspaces, setWorkspaces] = useState<AdminWorkspace[]>([]);
   const [loading, setLoading] = useState(false);
-  const [subscriptions, setSubscriptions] = useState<
-    Record<string, { plan: string; status: string }>
-  >({});
   const [impersonating, setImpersonating] = useState(false);
   const [impersonatingName, setImpersonatingName] = useState<string | null>(
     null,
@@ -129,22 +126,11 @@ export default function AdminPage() {
   );
 
   const handleExitImpersonation = useCallback(() => {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
+    clearSession();
     localStorage.removeItem('impersonatingUserId');
     router.push('/auth/login');
   }, [router]);
 
-  const handleLoadSubscription = useCallback(async (userId: string) => {
-    if (subscriptions[userId]) return;
-    try {
-      const sub = await adminApi.getWorkspaceSubscription(userId);
-      setSubscriptions((prev) => ({ ...prev, [userId]: sub }));
-    } catch {
-      // handled
-    }
-  }, [subscriptions]);
 
   if (!user?.isAdmin) {
     return (
@@ -229,8 +215,6 @@ export default function AdminPage() {
           <WorkspacesTab
             workspaces={workspaces}
             loading={loading}
-            subscriptions={subscriptions}
-            onLoadSubscription={handleLoadSubscription}
           />
         )}
         {activeTab === 'audit' && <AuditTab />}
@@ -308,13 +292,9 @@ function UsersTab({
 function WorkspacesTab({
   workspaces,
   loading,
-  subscriptions,
-  onLoadSubscription,
 }: {
   workspaces: AdminWorkspace[];
   loading: boolean;
-  subscriptions: Record<string, { plan: string; status: string }>;
-  onLoadSubscription: (userId: string) => void;
 }) {
   if (loading) {
     return (
@@ -331,7 +311,6 @@ function WorkspacesTab({
   return (
     <div className="space-y-2">
       {workspaces.map((ws) => {
-        const sub = subscriptions[ws.id];
         return (
         <div
           key={ws.id}
@@ -349,19 +328,6 @@ function WorkspacesTab({
                 {ws.status}
               </span>
             </div>
-          </div>
-          <div className="ml-4 flex-shrink-0">
-            <button
-              onClick={() => onLoadSubscription(ws.id)}
-              className="rounded-lg border border-surface-700 px-3 py-1.5 text-xs font-medium text-surface-300 transition-colors hover:border-primary-600 hover:text-primary-300"
-            >
-              Subscription
-            </button>
-            {sub && (
-              <span className="ml-2 text-[10px] text-surface-500">
-                {sub.plan} ({sub.status})
-              </span>
-            )}
           </div>
         </div>
         );

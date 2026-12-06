@@ -1,5 +1,10 @@
 # Workspace App — Project Progress
 
+> Current audit: [Project 300 readiness, 7 December 2026](project-300-readiness.md).
+> The historical progress entries below are not current test/deployment evidence.
+> Payments and subscription restrictions are retired; authentication state is now
+> shared across client-side route changes. Browser acceptance remains outstanding.
+
 ## What Was Built
 
 A full-stack collaborative workspace SaaS platform with a NestJS backend, Next.js frontend, PostgreSQL database (via Drizzle ORM), and Redis pub/sub.

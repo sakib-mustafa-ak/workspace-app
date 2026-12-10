@@ -37,6 +37,7 @@ A group can demonstrate its actual work smoothly and explain both its implementa
 | ISC-9 | Invitation acceptance is bound to the verified recipient and consumed atomically; revocation is workspace scoped. | Disposable check-invitations integration, including concurrent acceptance and rollback | Passed |
 | ISC-10 | Canvas creation tools remain selected through repeated creation and support editor/gesture cancellation. | tests/web/canvas-tools.test.ts; independently reported Antigravity browser acceptance | Logic passed; browser report supplied, captures not independently inspected in this release check |
 | ISC-11 | Password changes and session revocation enforce account ownership and revoke access. | check-auth-sessions integration and auth/controller/guard suites | Passed for HTTP; ISC-8 covers realtime |
+| ISC-12 | Upcoming event queries encode their cutoff as a PostgreSQL-compatible timestamp rather than an unencoded Date. | bun test tests/events-query.test.ts; API test:events | Regression failed before correction and passes after; build, targeted lint and Events integration pass; hosted verification pending |
 
 ## Anti-criteria
 

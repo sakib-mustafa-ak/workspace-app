@@ -31,7 +31,7 @@ export class EventsService {
           isNull(personalEvents.deletedAt),
           gte(
             sql`COALESCE(${personalEvents.endsAt}, ${personalEvents.startsAt})`,
-            new Date(),
+            new Date().toISOString(),
           ),
         ),
       )

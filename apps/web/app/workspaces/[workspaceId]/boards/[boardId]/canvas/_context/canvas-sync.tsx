@@ -218,6 +218,7 @@ export function CanvasSyncProvider({ boardId, children }: Props) {
   const [objectLocks, setObjectLocks] = useState<Map<string, RemotePresenceUser>>(new Map());
   const objectLocksRef = useRef(objectLocks);
   objectLocksRef.current = objectLocks;
+  const deletedIdsRef = useRef(new Set<string>());
 
   const requestLock = useCallback((objectId: string) => {
     socketRef.current?.emit('object:lock', {
@@ -315,6 +316,7 @@ socket.on('cursor:moved', (data: unknown) => {
       dispatchRef.current({ type: 'UPDATE_OBJECT', payload: toLocalObject(server) });
     });
     socket.on('object:deleted', (objectId: string) => {
+      deletedIdsRef.current.add(objectId);
       dispatchRef.current({ type: 'DELETE_OBJECTS', payload: [objectId] });
     });
 
@@ -380,24 +382,21 @@ socket.on('cursor:moved', (data: unknown) => {
 
   const api: CanvasSyncApi = useMemo(
     () => ({
-      persistCreate: async (obj, opts) => {
+      persistCreate: async (obj) => {
         // Broadcast first so collaborators see the object immediately;
-        // the REST create persists it in the background.
+        // the REST create persists it in the background. The client-generated
+        // UUID and fields are already authoritative locally, so we avoid
+        // overwriting any immediate post-create edits (e.g. typing in a new
+        // text/note/code editor) or resurrecting an undone object.
         socketRef.current?.emit('object:created', {
           boardId: boardIdRef.current,
           object: toServerShape(obj),
         });
         try {
-          const created = await canvasApi.createObject(
+          await canvasApi.createObject(
             boardIdRef.current,
             toServerObject(obj),
           );
-          const canonical = created ? toLocalObject(created) : obj;
-          dispatchRef.current({
-            type: 'UPDATE_OBJECT',
-            payload: canonical,
-            batch: opts?.batch ?? false,
-          });
         } catch {
           // Persistence failure is non-fatal for the live session — the
           // object is already on screen and broadcast; a reload will show
@@ -444,6 +443,7 @@ socket.on('cursor:moved', (data: unknown) => {
         }
       },
       persistDelete: async (objectIds) => {
+        for (const id of objectIds) deletedIdsRef.current.add(id);
         await Promise.all(
           objectIds.map((id) => canvasApi.deleteObject(boardIdRef.current, id)),
         );
@@ -464,12 +464,24 @@ socket.on('cursor:moved', (data: unknown) => {
           return !!p && JSON.stringify(p) !== JSON.stringify(o);
         });
         if (created.length > 0) {
+          // Server soft-deletes rows in place (keeping their primary key), so
+          // re-creating an object after Undo/Eraser requires a fresh UUID.
+          const finalCreated = created.map((o) => {
+            if (!deletedIdsRef.current.has(o.id)) return o;
+            const newId = crypto.randomUUID();
+            deletedIdsRef.current.delete(o.id);
+            dispatchRef.current({
+              type: 'REPLACE_OBJECT_ID',
+              payload: { oldId: o.id, newId },
+            });
+            return { ...o, id: newId };
+          });
           await Promise.all(
-            created.map((o) =>
+            finalCreated.map((o) =>
               canvasApi.createObject(boardIdRef.current, toServerObject(o)),
             ),
           );
-          for (const o of created) {
+          for (const o of finalCreated) {
             socketRef.current?.emit('object:created', {
               boardId: boardIdRef.current,
               object: toServerShape(o),
@@ -490,6 +502,7 @@ socket.on('cursor:moved', (data: unknown) => {
           }
         }
         if (deleted.length > 0) {
+          for (const id of deleted) deletedIdsRef.current.add(id);
           await Promise.all(
             deleted.map((id) => canvasApi.deleteObject(boardIdRef.current, id)),
           );

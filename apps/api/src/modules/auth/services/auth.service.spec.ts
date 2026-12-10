@@ -46,15 +46,28 @@ const mockIdentity: IdentityRow = {
 
 describe('AuthService session lifecycle', () => {
   let service: AuthService;
+  let users: jest.Mocked<UserRepository>;
   let sessions: jest.Mocked<SessionRepository>;
+  let passwords: jest.Mocked<PasswordService>;
   let events: jest.Mocked<AuthEventBus>;
+  let db: { transaction: jest.Mock };
+  let tx: {
+    insert: jest.Mock;
+    values: jest.Mock;
+    returning: jest.Mock;
+    update: jest.Mock;
+    set: jest.Mock;
+    where: jest.Mock;
+  };
 
   const persistedSession = () => ({
     id: 's1',
     userId: 'u1',
     refreshTokenHash: 'placeholder',
+    deviceName: null,
     ipAddress: null,
     userAgent: null,
+    publicKeys: null,
     expiresAt: new Date(0),
     lastUsedAt: new Date(),
     revokedAt: null,
@@ -64,7 +77,7 @@ describe('AuthService session lifecycle', () => {
 
   beforeEach(async () => {
     const inserted: Record<string, unknown> = {};
-    const tx = {
+    tx = {
       insert: jest.fn().mockReturnThis(),
       values: jest.fn().mockImplementation((v: Record<string, unknown>) => {
         Object.assign(inserted, v);
@@ -77,7 +90,7 @@ describe('AuthService session lifecycle', () => {
       set: jest.fn().mockReturnThis(),
       where: jest.fn().mockResolvedValue(undefined),
     };
-    const db = {
+    db = {
       transaction: jest
         .fn()
         .mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)),
@@ -117,6 +130,9 @@ describe('AuthService session lifecycle', () => {
             revoke: jest.fn(),
             replaceRefreshToken: jest.fn(),
             touch: jest.fn(),
+            listActiveForUser: jest.fn(),
+            listLiveForUser: jest.fn(),
+            revokeOwned: jest.fn(),
           },
         },
         {
@@ -147,15 +163,19 @@ describe('AuthService session lifecycle', () => {
           useValue: {
             publishUserRegistered: jest.fn(),
             publishUserLoggedIn: jest.fn(),
+            publishUserLoggedOut: jest.fn(),
             publishRefreshTokenRotated: jest.fn(),
             publishRefreshTokenReused: jest.fn(),
+            publishPasswordChanged: jest.fn(),
           },
         },
       ],
     }).compile();
 
     service = module.get<AuthService>(AuthService);
+    users = module.get(UserRepository);
     sessions = module.get(SessionRepository);
+    passwords = module.get(PasswordService);
     events = module.get(AuthEventBus);
   });
 
@@ -414,6 +434,182 @@ describe('AuthService session lifecycle', () => {
         }),
       ).rejects.toThrow('identity insert failed');
       expect(events.publishUserRegistered).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('active sessions', () => {
+    it('lists active sessions with server-derived isCurrent and never exposes token hashes', async () => {
+      const now = new Date();
+      sessions.listActiveForUser.mockResolvedValue([
+        {
+          id: 's1',
+          userId: 'u1',
+          refreshTokenHash: 'secret-hash-1',
+          deviceName: 'Workstation',
+          userAgent: 'Mozilla/5.0 Chrome/120.0',
+          ipAddress: '127.0.0.1',
+          publicKeys: null,
+          lastUsedAt: now,
+          expiresAt: new Date(now.getTime() + 60_000),
+          revokedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 's2',
+          userId: 'u1',
+          refreshTokenHash: 'secret-hash-2',
+          deviceName: null,
+          userAgent: 'Mozilla/5.0 Firefox/120.0',
+          ipAddress: '10.0.0.2',
+          publicKeys: null,
+          lastUsedAt: null,
+          expiresAt: new Date(now.getTime() + 60_000),
+          revokedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+
+      const result = await service.listActiveSessions('u1', 's1');
+      expect(result).toHaveLength(2);
+      expect(result[0]).toMatchObject({
+        id: 's1',
+        deviceName: 'Workstation',
+        browser: 'Chrome',
+        ip: '127.0.0.1',
+        isCurrent: true,
+      });
+      expect(result[1]).toMatchObject({
+        id: 's2',
+        browser: 'Firefox',
+        isCurrent: false,
+      });
+      expect(Object.keys(result[0])).not.toContain('refreshTokenHash');
+      expect(Object.keys(result[0])).not.toContain('publicKeys');
+    });
+
+    it('revokes an owned session and throws 404 for unknown or unowned sessions', async () => {
+      sessions.revokeOwned.mockResolvedValueOnce({
+        id: 's2',
+        userId: 'u1',
+        refreshTokenHash: 'h',
+        deviceName: null,
+        userAgent: null,
+        ipAddress: null,
+        publicKeys: null,
+        lastUsedAt: null,
+        expiresAt: new Date(),
+        revokedAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      await service.revokeSession('u1', 's2');
+      expect(sessions.revokeOwned).toHaveBeenCalledWith('s2', 'u1');
+      expect(events.publishUserLoggedOut).toHaveBeenCalledWith('u1', 's2');
+
+      sessions.revokeOwned.mockResolvedValueOnce(undefined);
+      await expect(
+        service.revokeSession('u1', 'other-users-sid'),
+      ).rejects.toMatchObject({
+        status: 404,
+        response: { code: 'AUTH.SESSION_NOT_FOUND' },
+      });
+    });
+  });
+
+  describe('changePassword', () => {
+    it('rejects when user is missing, deleted, or inactive', async () => {
+      users.findByIdWithPassword.mockResolvedValueOnce(undefined);
+      await expect(
+        service.changePassword('u1', 'old-pass', 'New-Pass-2026!'),
+      ).rejects.toMatchObject({
+        status: 401,
+        response: { code: 'AUTH.UNAUTHENTICATED' },
+      });
+
+      users.findByIdWithPassword.mockResolvedValueOnce({
+        ...mockUser,
+        status: 'SUSPENDED',
+      });
+      await expect(
+        service.changePassword('u1', 'old-pass', 'New-Pass-2026!'),
+      ).rejects.toMatchObject({
+        status: 401,
+        response: { code: 'AUTH.UNAUTHENTICATED' },
+      });
+    });
+
+    it('rejects wrong current password with 400 AUTH.INVALID_CURRENT_PASSWORD without mutating state', async () => {
+      passwords.verify.mockResolvedValueOnce(false);
+
+      await expect(
+        service.changePassword('u1', 'wrong-pass', 'New-Pass-2026!'),
+      ).rejects.toMatchObject({
+        status: 400,
+        response: { code: 'AUTH.INVALID_CURRENT_PASSWORD' },
+      });
+
+      expect(passwords.hash).not.toHaveBeenCalled();
+      expect(db.transaction).not.toHaveBeenCalled();
+      expect(events.publishPasswordChanged).not.toHaveBeenCalled();
+    });
+
+    it('rotates password hash on user and EMAIL identity, revokes all live sessions in one tx, and publishes PasswordChanged post-commit', async () => {
+      passwords.verify.mockResolvedValueOnce(true);
+      passwords.hash.mockResolvedValueOnce('argon2$new-hash');
+      sessions.listLiveForUser.mockResolvedValueOnce([
+        { ...persistedSession(), id: 's1' },
+        { ...persistedSession(), id: 's2' },
+      ]);
+
+      const result = await service.changePassword(
+        'u1',
+        'Old-Pass-2026!',
+        'New-Pass-2026!',
+      );
+
+      expect(passwords.verify).toHaveBeenCalledWith(
+        'argon2$hash',
+        'Old-Pass-2026!',
+      );
+      expect(passwords.hash).toHaveBeenCalledWith('New-Pass-2026!');
+      expect(db.transaction).toHaveBeenCalledTimes(1);
+      expect(tx.update).toHaveBeenCalledTimes(2);
+      expect(tx.set).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          passwordHash: 'argon2$new-hash',
+          updatedAt: expect.any(Date) as Date,
+        }),
+      );
+      expect(tx.set).toHaveBeenNthCalledWith(2, {
+        passwordHash: 'argon2$new-hash',
+      });
+      expect(sessions.listLiveForUser).toHaveBeenCalledWith('u1', tx);
+      expect(sessions.revoke).toHaveBeenCalledTimes(2);
+      expect(sessions.revoke).toHaveBeenCalledWith('s1', tx);
+      expect(sessions.revoke).toHaveBeenCalledWith('s2', tx);
+      expect(events.publishPasswordChanged).toHaveBeenCalledWith('u1', [
+        's1',
+        's2',
+      ]);
+      expect(result).toEqual({
+        revokedSessionIds: ['s1', 's2'],
+        requiresReauthentication: true,
+      });
+    });
+
+    it('does not publish PasswordChanged if the transaction fails', async () => {
+      passwords.verify.mockResolvedValueOnce(true);
+      passwords.hash.mockResolvedValueOnce('argon2$new-hash');
+      db.transaction.mockRejectedValueOnce(new Error('tx failed'));
+
+      await expect(
+        service.changePassword('u1', 'Old-Pass-2026!', 'New-Pass-2026!'),
+      ).rejects.toThrow('tx failed');
+      expect(events.publishPasswordChanged).not.toHaveBeenCalled();
     });
   });
 });

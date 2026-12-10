@@ -69,7 +69,7 @@ export async function logout(): Promise<void> {
 }
 
 export async function getMe(): Promise<User> {
-  return api.get<User>('/auth/me', { signal: AbortSignal.timeout(20_000) });
+  return api.get<User>('/auth/me', { signal: AbortSignal.timeout(15_000) });
 }
 
 export function getStoredUser(): User | null {
@@ -113,4 +113,14 @@ export async function resetPassword(
     '/auth/reset-password',
     { token, newPassword },
   );
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ revokedSessionIds: string[]; requiresReauthentication: boolean }> {
+  return api.post<{
+    revokedSessionIds: string[];
+    requiresReauthentication: boolean;
+  }>('/auth/change-password', { currentPassword, newPassword });
 }

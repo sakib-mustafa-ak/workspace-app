@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { AuthSession } from '../../apps/web/lib/auth-session';
+import { AuthSession, resolvePostLoginRoute } from '../../apps/web/lib/auth-session';
 import type { User } from '../../apps/web/lib/auth';
 
 const user = { id: 'account-a', emailVerifiedAt: '2026-12-01' } as User;
@@ -103,5 +103,35 @@ describe('persistent authentication session', () => {
     const other = { ...user, id: 'impersonated-account' };
     resolvers[1](other); await next;
     expect(s.session.getSnapshot().user).toEqual(other);
+  });
+
+  it('routes post-login based on verification and workspace list without treating errors as empty', async () => {
+    expect(
+      await resolvePostLoginRoute({ emailVerifiedAt: null }, async () => [{ id: 'w1' }]),
+    ).toBe('/auth/check-email');
+
+    expect(
+      await resolvePostLoginRoute({ emailVerifiedAt: '2026-12-01' }, async () => []),
+    ).toBe('/onboarding');
+
+    expect(
+      await resolvePostLoginRoute({ emailVerifiedAt: '2026-12-01' }, async () => [{ id: 'w1' }]),
+    ).toBe('/dashboard');
+
+    // A failed workspace-list request must NOT redirect to /onboarding
+    expect(
+      await resolvePostLoginRoute({ emailVerifiedAt: '2026-12-01' }, async () => {
+        throw new Error('503 Service Unavailable');
+      }),
+    ).toBe('/dashboard');
+  });
+
+  it('clears local credentials and user state without triggering a user reload', async () => {
+    const s = setup();
+    s.session.accept(user);
+    s.session.clear();
+    expect(s.cleared()).toBe(1);
+    expect(s.loads()).toBe(0);
+    expect(s.session.getSnapshot()).toEqual({ user: null, loading: false, error: null });
   });
 });

@@ -21,6 +21,8 @@ import { NotificationsEventBus } from '../../notifications/events/notifications.
 import { BoardsRepository } from '../../boards/repositories/boards.repository';
 import { WorkspaceMembersRepository } from '../../workspaces/repositories/workspace-members.repository';
 import { WorkspacesEventBus } from '../../workspaces/events/workspaces.events';
+import { AuthEventBus } from '../../auth/events/auth.events';
+import { SessionRepository } from '../../auth/repositories/session.repository';
 import type {
   PresenceUser,
   ObjectLock,
@@ -29,6 +31,8 @@ import type {
 export interface AuthenticatedSocket extends Socket {
   userId?: string;
   displayName?: string;
+  sessionId?: string;
+  impersonatorId?: string;
 }
 
 @Injectable()
@@ -67,6 +71,7 @@ export class CanvasGateway
   private socketUsers = new Map<string, string>();
 
   private readonly jwtSecret: string;
+  private validationTimers = new Map<string, ReturnType<typeof setInterval>>();
 
   constructor(
     @Inject(UsersService) private readonly users: UsersService,
@@ -81,6 +86,8 @@ export class CanvasGateway
     config: ConfigService,
     private readonly access: BoardAccessService,
     private readonly presence: BoardPresenceService,
+    @Inject(SessionRepository) private readonly sessions: SessionRepository,
+    @Inject(AuthEventBus) private readonly authEvents: AuthEventBus,
   ) {
     const secret = config.get<string>('auth.jwt.access.secret');
     if (!secret) {
@@ -90,6 +97,22 @@ export class CanvasGateway
   }
 
   onModuleInit(): void {
+    this.authEvents.onUserLoggedOut(({ sessionId }) =>
+      this.disconnectSession(sessionId),
+    );
+    this.authEvents.onRefreshTokenReused(({ sessionId }) =>
+      this.disconnectSession(sessionId),
+    );
+    this.authEvents.onPasswordChanged(({ userId }) => {
+      for (const socketId of this.socketUsers.keys()) {
+        const socket = this.findSocket(socketId);
+        if (
+          socket &&
+          (socket.userId === userId || socket.impersonatorId === userId)
+        )
+          this.invalidateSocket(socket);
+      }
+    });
     this.access.onChanged((boardId) => {
       this.accessEpoch++;
       this.membershipCache.clear();
@@ -202,19 +225,124 @@ export class CanvasGateway
       const secret = new TextEncoder().encode(this.jwtSecret);
       const { payload } = await jwtVerify(token, secret);
       const userId = payload.sub as string;
+      const sid =
+        typeof payload.sid === 'string' && payload.sid
+          ? payload.sid
+          : undefined;
+      const impersonatorId =
+        typeof payload.impersonatorId === 'string' && payload.impersonatorId
+          ? payload.impersonatorId
+          : undefined;
+      if (
+        (!sid && !impersonatorId) ||
+        (sid && impersonatorId) ||
+        !Number.isFinite(payload.exp) ||
+        !(await this.validSession(
+          userId,
+          sid,
+          impersonatorId,
+          payload.exp! * 1000,
+        ))
+      ) {
+        client.disconnect();
+        return;
+      }
       const user = await this.users.getProfile(userId);
       if (!user.emailVerifiedAt || user.status !== 'ACTIVE') {
         client.disconnect();
         return;
       }
       client.userId = userId;
+      client.sessionId = sid;
+      client.impersonatorId = impersonatorId;
       this.trackSocket(client.id, userId);
+      // Revalidate each incoming packet, including when revocation occurred on
+      // another API instance. Local auth events also evict passive listeners.
+      client.use?.((_packet, next) => {
+        void this.validSession(userId, sid, impersonatorId, payload.exp! * 1000)
+          .then((valid) => {
+            if (!valid || !client.userId) {
+              this.invalidateSocket(client);
+              next(new Error('Session is no longer valid.'));
+            } else next();
+          })
+          .catch(() => {
+            this.invalidateSocket(client);
+            next(new Error('Session validation failed.'));
+          });
+      });
+      // An established connection is authorized by its live session, rather
+      // than disconnecting healthy canvases when the handshake JWT expires.
+      // Polling also bounds passive access after revocation on another instance.
+      const timer = setInterval(() => {
+        void this.validSession(userId, sid, impersonatorId, payload.exp! * 1000)
+          .then((valid) => {
+            if (!valid) this.invalidateSocket(client);
+          })
+          .catch(() => this.invalidateSocket(client));
+      }, 30_000);
+      timer.unref();
+      this.validationTimers.set(client.id, timer);
       client.displayName = await this.resolveDisplayName(userId);
+      if (
+        !client.userId ||
+        !(await this.validSession(
+          userId,
+          sid,
+          impersonatorId,
+          payload.exp! * 1000,
+        ))
+      ) {
+        this.invalidateSocket(client);
+        return;
+      }
       await client.join(`user:${userId}`);
       this.syncStaleName(client);
     } catch {
-      client.disconnect();
+      this.invalidateSocket(client);
     }
+  }
+
+  private async validSession(
+    userId: string,
+    sid?: string,
+    impersonatorId?: string,
+    tokenExpiresAt?: number,
+  ): Promise<boolean> {
+    if (sid) {
+      const session = await this.sessions.findById(sid);
+      return Boolean(
+        session &&
+        session.userId === userId &&
+        session.revokedAt === null &&
+        session.expiresAt.getTime() > Date.now(),
+      );
+    }
+    if (
+      !impersonatorId ||
+      impersonatorId === userId ||
+      !tokenExpiresAt ||
+      tokenExpiresAt <= Date.now()
+    )
+      return false;
+    const admin = await this.users.getProfile(impersonatorId);
+    return (
+      admin.status === 'ACTIVE' && admin.deletedAt === null && admin.isAdmin
+    );
+  }
+
+  private disconnectSession(sessionId: string): void {
+    for (const socketId of this.socketUsers.keys()) {
+      const socket = this.findSocket(socketId);
+      if (socket?.sessionId === sessionId) this.invalidateSocket(socket);
+    }
+  }
+
+  private invalidateSocket(client: AuthenticatedSocket): void {
+    this.accessEpoch++;
+    this.handleDisconnect(client);
+    client.userId = undefined;
+    client.disconnect(true);
   }
 
   private async resolveDisplayName(userId: string): Promise<string> {
@@ -285,6 +413,8 @@ export class CanvasGateway
   }
 
   handleDisconnect(client: AuthenticatedSocket): void {
+    clearInterval(this.validationTimers.get(client.id));
+    this.validationTimers.delete(client.id);
     this.presence.leave(client.id);
     this.socketUsers.delete(client.id);
     this.membershipCache.delete(client.id);

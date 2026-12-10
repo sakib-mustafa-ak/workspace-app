@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { X } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
+import { clearSession } from "@/lib/auth";
 import {
   WorkbenchActivityBar,
   WorkbenchStatusBar,
@@ -375,17 +376,31 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
 }
 
 function VerifiedAccess({ children }: { children: ReactNode }) {
-  const { user, loading, error, refreshUser } = useAuth();
+  const { user, loading, error, refreshUser, loginRedirectPath } = useAuth();
   const router = useRouter();
   useEffect(() => {
     if (loading || error) return;
-    if (!user) router.replace("/auth/login");
+    if (!user) router.replace(loginRedirectPath ?? "/auth/login");
     else if (!user.emailVerifiedAt) router.replace("/auth/check-email");
-  }, [user, loading, error, router]);
+  }, [user, loading, error, router, loginRedirectPath]);
   if (error && !user) return (
     <div role="alert" className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center text-sm text-surface-300">
       <p>{error}</p>
-      <button onClick={() => void refreshUser()} className="gold-accent rounded-lg px-4 py-2">Retry account check</button>
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <button type="button" onClick={() => void refreshUser()} className="gold-accent rounded-lg px-4 py-2">
+          Retry account check
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            clearSession();
+            router.replace("/auth/login");
+          }}
+          className="rounded-lg border border-surface-700 px-4 py-2 text-surface-300 hover:bg-surface-800"
+        >
+          Sign in again
+        </button>
+      </div>
     </div>
   );
   if (loading || !user?.emailVerifiedAt)

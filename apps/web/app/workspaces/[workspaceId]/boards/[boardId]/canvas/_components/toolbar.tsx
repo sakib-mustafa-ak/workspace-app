@@ -118,7 +118,7 @@ function Dropdown({
 }: {
   label: string;
   icon?: IconType;
-  children: React.ReactNode;
+  children: React.ReactNode | ((close: () => void) => React.ReactNode);
   align?: 'left' | 'right';
   className?: string;
 }) {
@@ -188,7 +188,7 @@ function Dropdown({
             className="fixed z-[100] min-w-52 rounded-xl border border-surface-700/80 bg-surface-900/95 p-1.5 shadow-xl shadow-black/40 backdrop-blur-sm"
             onClick={(e) => e.stopPropagation()}
           >
-            {children}
+            {typeof children === 'function' ? children(() => setOpen(false)) : children}
           </div>,
           document.body,
         )}
@@ -386,18 +386,23 @@ export function Toolbar() {
 
         {/* Tools */}
         <Dropdown label={activeTool.label} icon={ActiveIcon}>
-          {toolGroups.map((group) => (
-            <MenuSection key={group.label} label={group.label}>
-              {group.tools.map((tool) => (
-                <ToolRow
-                  key={tool.type}
-                  tool={tool}
-                  active={state.activeTool === tool.type}
-                  onPick={() => dispatch({ type: 'SET_ACTIVE_TOOL', payload: tool.type })}
-                />
-              ))}
-            </MenuSection>
-          ))}
+          {(close) =>
+            toolGroups.map((group) => (
+              <MenuSection key={group.label} label={group.label}>
+                {group.tools.map((tool) => (
+                  <ToolRow
+                    key={tool.type}
+                    tool={tool}
+                    active={state.activeTool === tool.type}
+                    onPick={() => {
+                      dispatch({ type: 'SET_ACTIVE_TOOL', payload: tool.type });
+                      close();
+                    }}
+                  />
+                ))}
+              </MenuSection>
+            ))
+          }
         </Dropdown>
 
         {/* Insert */}

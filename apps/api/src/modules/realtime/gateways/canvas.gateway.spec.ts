@@ -10,6 +10,8 @@ import { WorkspacesEventBus } from '../../workspaces/events/workspaces.events';
 import { SignJWT } from 'jose';
 import { BoardAccessService } from '../../../common/board-access/board-access.service';
 import { BoardPresenceService } from '../../../common/board-access/board-presence.service';
+import { SessionRepository } from '../../auth/repositories/session.repository';
+import { AuthEventBus } from '../../auth/events/auth.events';
 
 describe('CanvasGateway', () => {
   let gateway: CanvasGateway;
@@ -17,8 +19,18 @@ describe('CanvasGateway', () => {
   let boardsRepo: { findById: jest.Mock; listByWorkspace: jest.Mock };
   let users: { getProfile: jest.Mock };
   let accessChanged: (boardId: string) => void;
+  let sessions: { findById: jest.Mock };
+  let authEvents: AuthEventBus;
 
   beforeEach(async () => {
+    sessions = {
+      findById: jest.fn().mockResolvedValue({
+        userId: 'u-1',
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+    };
+    authEvents = new AuthEventBus();
     boardsRepo = {
       findById: jest.fn().mockResolvedValue({ id: 'b-1', workspaceId: 'w-1' }),
       listByWorkspace: jest.fn().mockResolvedValue([]),
@@ -38,6 +50,8 @@ describe('CanvasGateway', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        { provide: SessionRepository, useValue: sessions },
+        { provide: AuthEventBus, useValue: authEvents },
         {
           provide: BoardAccessService,
           useValue: {
@@ -80,6 +94,37 @@ describe('CanvasGateway', () => {
   it('should be defined', () => {
     expect(gateway).toBeDefined();
   });
+
+  it.each(['revoked', 'expired', 'other-user', 'missing'])(
+    'rejects a %s session on socket connection',
+    async (kind) => {
+      sessions.findById.mockResolvedValue(
+        kind === 'missing'
+          ? undefined
+          : {
+              userId: kind === 'other-user' ? 'u-2' : 'u-1',
+              revokedAt: kind === 'revoked' ? new Date() : null,
+              expiresAt: new Date(
+                Date.now() + (kind === 'expired' ? -1000 : 60_000),
+              ),
+            },
+      );
+      const token = await new SignJWT({ sid: 'session-1' })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setSubject('u-1')
+        .setExpirationTime('5m')
+        .sign(new TextEncoder().encode('test-secret'));
+      const client = {
+        id: 'socket',
+        handshake: { auth: { token } },
+        disconnect: jest.fn(),
+        join: jest.fn().mockResolvedValue(undefined),
+      };
+      await gateway.handleConnection(client as unknown as AuthenticatedSocket);
+      expect(client.disconnect).toHaveBeenCalled();
+      expect(client.join).not.toHaveBeenCalled();
+    },
+  );
   it('denies restricted board joins even for an active workspace member', async () => {
     boardsRepo.findById.mockResolvedValue({
       id: 'b-1',
@@ -101,7 +146,7 @@ describe('CanvasGateway', () => {
   });
   it('revokes cached realtime access when board grants change', async () => {
     gateway.onModuleInit();
-    const token = await new SignJWT({})
+    const token = await new SignJWT({ sid: 'session-1' })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject('u-1')
       .setExpirationTime('5m')
@@ -202,12 +247,17 @@ describe('CanvasGateway', () => {
   it.each([false, true])(
     'requires verified email for realtime connections: verified=%s',
     async (verified) => {
+      sessions.findById.mockResolvedValue({
+        userId: 'user',
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
       users.getProfile.mockResolvedValue({
         displayName: 'Test User',
         status: 'ACTIVE',
         emailVerifiedAt: verified ? new Date() : null,
       });
-      const token = await new SignJWT({})
+      const token = await new SignJWT({ sid: 'session-1' })
         .setProtectedHeader({ alg: 'HS256' })
         .setSubject('user')
         .setExpirationTime('5m')
@@ -228,6 +278,126 @@ describe('CanvasGateway', () => {
       }
     },
   );
+
+  it.each(['logout', 'password', 'replay'])(
+    'disconnects an already connected socket on %s and releases its locks',
+    async (event) => {
+      const token = await new SignJWT({ sid: 'session-1' })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setSubject('u-1')
+        .setExpirationTime('5m')
+        .sign(new TextEncoder().encode('test-secret'));
+      const client = {
+        id: 'socket',
+        handshake: { auth: { token } },
+        disconnect: jest.fn(),
+        join: jest.fn().mockResolvedValue(undefined),
+        to: jest.fn().mockReturnValue({ emit: jest.fn() }),
+      } as unknown as AuthenticatedSocket;
+      gateway.server = {
+        sockets: new Map([['socket', client]]),
+        to: jest.fn().mockReturnValue({ emit: jest.fn() }),
+      } as unknown as CanvasGateway['server'];
+      gateway.onModuleInit();
+      await gateway.handleConnection(client);
+      expect(client.userId).toBe('u-1');
+      const locks = (
+        gateway as unknown as { objectLocks: Map<string, Map<string, unknown>> }
+      ).objectLocks;
+      locks.set(
+        'b-1',
+        new Map([['object', { userId: 'u-1', socketId: 'socket' }]]),
+      );
+      if (event === 'logout')
+        authEvents.publishUserLoggedOut('u-1', 'session-1');
+      if (event === 'password')
+        authEvents.publishPasswordChanged('u-1', ['session-1']);
+      if (event === 'replay')
+        authEvents.publishRefreshTokenReused({
+          userId: 'u-1',
+          sessionId: 'session-1',
+          revokedAt: new Date().toISOString(),
+        });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+      expect(client.userId).toBeUndefined();
+      expect(locks.get('b-1')?.size ?? 0).toBe(0);
+    },
+  );
+
+  it('rejects packets when a session is revoked without a local auth event', async () => {
+    const token = await new SignJWT({ sid: 'session-1' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject('u-1')
+      .setExpirationTime('5m')
+      .sign(new TextEncoder().encode('test-secret'));
+    let packetCheck!: (
+      packet: unknown[],
+      next: (error?: Error) => void,
+    ) => void;
+    const client = {
+      id: 'socket',
+      handshake: { auth: { token } },
+      disconnect: jest.fn(),
+      join: jest.fn().mockResolvedValue(undefined),
+      use: jest.fn((check: typeof packetCheck) => {
+        packetCheck = check;
+      }),
+    } as unknown as AuthenticatedSocket;
+    await gateway.handleConnection(client);
+    sessions.findById.mockResolvedValue({
+      userId: 'u-1',
+      revokedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const error = await new Promise<Error | undefined>((resolve) =>
+      packetCheck(['cursor:move'], resolve),
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(client.disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('expires an established impersonation socket when its signed token expires', async () => {
+    const now = Date.now();
+    users.getProfile.mockImplementation((id: string) =>
+      Promise.resolve({
+        displayName: 'Test',
+        status: 'ACTIVE',
+        emailVerifiedAt: new Date(),
+        deletedAt: null,
+        isAdmin: id === 'admin',
+      }),
+    );
+    const token = await new SignJWT({ impersonatorId: 'admin' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject('u-1')
+      .setExpirationTime(Math.floor(now / 1000) + 60)
+      .sign(new TextEncoder().encode('test-secret'));
+    let packetCheck!: (
+      packet: unknown[],
+      next: (error?: Error) => void,
+    ) => void;
+    const client = {
+      id: 'impersonated',
+      handshake: { auth: { token } },
+      disconnect: jest.fn(),
+      join: jest.fn().mockResolvedValue(undefined),
+      use: jest.fn((check: typeof packetCheck) => {
+        packetCheck = check;
+      }),
+    } as unknown as AuthenticatedSocket;
+    await gateway.handleConnection(client);
+    expect(client.userId).toBe('u-1');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+    try {
+      const error = await new Promise<Error | undefined>((resolve) =>
+        packetCheck(['cursor:move'], resolve),
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it('relays object:created to the board room when the user is a member', async () => {
     const emit = jest.fn();

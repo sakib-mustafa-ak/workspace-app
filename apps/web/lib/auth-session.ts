@@ -102,3 +102,19 @@ export class AuthSession {
     return pending;
   };
 }
+
+export async function resolvePostLoginRoute(
+  user: Pick<User, 'emailVerifiedAt'>,
+  listWorkspaces: () => Promise<unknown[]>,
+): Promise<'/auth/check-email' | '/onboarding' | '/dashboard'> {
+  if (!user.emailVerifiedAt) {
+    return '/auth/check-email';
+  }
+  try {
+    const workspaces = await listWorkspaces();
+    return workspaces.length === 0 ? '/onboarding' : '/dashboard';
+  } catch {
+    // Transient workspace-fetch errors must not misclassify an existing user as needing onboarding.
+    return '/dashboard';
+  }
+}

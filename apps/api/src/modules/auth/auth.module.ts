@@ -112,6 +112,7 @@ import { DevMailController } from './controllers/dev-mail.controller';
     AdminGuard,
     AuthEventBus,
     UserRepository,
+    SessionRepository,
     MAIL_PROVIDER,
     TokenService,
   ],

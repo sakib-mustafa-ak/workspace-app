@@ -2,7 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   and,
   DATABASE,
+  desc,
   eq,
+  gt,
   isNull,
   sessions,
   type Db,
@@ -106,5 +108,38 @@ export class SessionRepository {
       .select()
       .from(sessions)
       .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+  }
+
+  public async listActiveForUser(userId: string): Promise<SessionRow[]> {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.userId, userId),
+          isNull(sessions.revokedAt),
+          gt(sessions.expiresAt, new Date()),
+        ),
+      )
+      .orderBy(desc(sessions.lastUsedAt), desc(sessions.createdAt));
+  }
+
+  public async revokeOwned(
+    sessionId: string,
+    userId: string,
+  ): Promise<SessionRow | undefined> {
+    const now = new Date();
+    const [revoked] = await this.db
+      .update(sessions)
+      .set({ revokedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(sessions.id, sessionId),
+          eq(sessions.userId, userId),
+          isNull(sessions.revokedAt),
+        ),
+      )
+      .returning();
+    return revoked;
   }
 }

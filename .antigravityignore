@@ -1,0 +1,80 @@
+# Version control & worktrees
+.git/
+.worktrees/
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+.pnpm-store/
+
+# Build & framework outputs
+.next/
+out/
+dist/
+build/
+.turbo/
+.vercel/
+*.tsbuildinfo
+
+# Caches & generated outputs
+.cache/
+coverage/
+.test-results.json
+graphify-out/
+
+# Lockfiles
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+bun.lock
+bun.lockb
+*.lock
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# Uploads, media & binary assets
+apps/api/uploads/
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.ico
+*.bmp
+*.pdf
+*.mp4
+*.mov
+*.webm
+*.mp3
+*.wav
+*.woff
+*.woff2
+*.ttf
+*.eot
+*.zip
+*.tar.gz
+
+# Local tool / agent scratch & OS files
+.claude/
+.codex/
+.commandcode/
+.opencode/
+.impeccable/
+.superpowers/
+.graphify/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -78,3 +78,50 @@ export class AuthResponseDto {
   })
   tokens!: AuthTokensDto;
 }
+
+export class SessionSummaryDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ nullable: true, example: 'MacBook Pro' })
+  deviceName!: string | null;
+
+  @ApiProperty({ nullable: true, example: 'Chrome' })
+  browser!: string | null;
+
+  @ApiProperty({ nullable: true, example: '203.0.113.10' })
+  ip!: string | null;
+
+  @ApiProperty({ description: 'ISO 8601 timestamp of last session activity.' })
+  lastActiveAt!: string;
+
+  @ApiProperty({
+    description: 'ISO 8601 timestamp when the session was created.',
+  })
+  createdAt!: string;
+
+  @ApiProperty({ description: 'ISO 8601 timestamp when the session expires.' })
+  expiresAt!: string;
+
+  @ApiProperty({
+    description: 'True when this row matches the caller access token sid.',
+  })
+  isCurrent!: boolean;
+}
+
+export class ChangePasswordResponseDto {
+  @ApiProperty({
+    type: [String],
+    format: 'uuid',
+    description:
+      'Identifiers of all live sessions revoked during password rotation.',
+  })
+  revokedSessionIds!: readonly string[];
+
+  @ApiProperty({
+    example: true,
+    description:
+      'True because all sessions are invalidated on password change.',
+  })
+  requiresReauthentication!: true;
+}

@@ -381,11 +381,13 @@ export function AccountPlugins() {
                     >
                       {plugin.comingSoon
                         ? "Coming soon"
-                        : plugin.connected
-                          ? "Connected"
-                          : plugin.enabled
-                            ? "Enabled"
-                            : "Not enabled"}
+                        : !plugin.available
+                          ? "Setup required"
+                          : plugin.connected
+                            ? "Connected"
+                            : plugin.enabled
+                              ? "Enabled"
+                              : "Not enabled"}
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-surface-400">
@@ -406,17 +408,21 @@ export function AccountPlugins() {
                     catalog.canManage && (
                       <div className="mt-4 rounded-lg bg-surface-950 p-3 text-xs leading-relaxed text-surface-500">
                         <p>
-                          Server setup required. Add these on Render, never in
-                          browser settings:
+                          Unavailable: server configuration required. Set these
+                          API environment variables (never in browser settings):
                         </p>
                         <ul className="mt-2 space-y-1 break-all font-mono">
                           {[
+                            "APP_PUBLIC_BASE_URL",
                             "PLUGIN_TOKEN_ENCRYPTION_KEY",
                             ...(plugin.setupKeys ?? []),
                           ].map((key) => (
                             <li key={key}>{key}</li>
                           ))}
                         </ul>
+                        <p className="mt-2 break-all font-mono text-[11px] text-surface-400">
+                          Callback: /plugins/callback/{plugin.key}
+                        </p>
                       </div>
                     )}
                   <div className="mt-5 flex flex-wrap gap-2">
@@ -432,13 +438,15 @@ export function AccountPlugins() {
                     >
                       {plugin.comingSoon
                         ? "Coming soon"
-                        : plugin.category === "integration"
-                          ? plugin.connected
-                            ? "Disconnect"
-                            : "Connect"
-                          : plugin.enabled
-                            ? "Disable"
-                            : "Enable"}
+                        : !plugin.available && !plugin.enabled
+                          ? "Setup required"
+                          : plugin.category === "integration"
+                            ? plugin.connected
+                              ? "Disconnect"
+                              : "Connect"
+                            : plugin.enabled
+                              ? "Disable"
+                              : "Enable"}
                     </button>
                     {plugin.enabled && plugin.ownedConnection && (
                       <button

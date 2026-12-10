@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import {
   DATABASE,
   and,
   eq,
+  gt,
+  isNull,
   type Db,
   type WorkspaceRole,
   type WorkspaceRow,
@@ -13,12 +15,14 @@ import {
   WORKSPACE_SLUG_PATTERN,
   WORKSPACE_SLUG_MAX_LENGTH,
   MAX_PENDING_INVITATIONS_PER_WORKSPACE,
+  users,
   workspaces,
   workspaceMembers,
   invitations,
 } from '@repo/database';
 
 import type { WorkspaceMemberWithUser } from '../repositories/workspace-members.repository';
+import { normalizeEmailAddress } from '../../auth/services/email-domain.service';
 
 import {
   WorkspacesErrorCode,
@@ -359,6 +363,8 @@ export class WorkspacesService {
   ): Promise<{ selector: string; verifier: string }> {
     await this.requireRole(workspaceId, invitedByUserId, 'ADMIN');
 
+    const normalizedEmail = normalizeEmailAddress(input.email);
+
     const pendingCount =
       await this.invitations.countPendingByWorkspace(workspaceId);
     if (pendingCount >= MAX_PENDING_INVITATIONS_PER_WORKSPACE) {
@@ -370,7 +376,7 @@ export class WorkspacesService {
 
     const existing = await this.invitations.findPendingByEmail(
       workspaceId,
-      input.email,
+      normalizedEmail,
     );
     if (existing) {
       throw new WorkspacesException(
@@ -383,7 +389,7 @@ export class WorkspacesService {
 
     await this.invitations.create({
       workspaceId,
-      email: input.email,
+      email: normalizedEmail,
       role: input.role,
       selector,
       verifierHash,
@@ -393,7 +399,7 @@ export class WorkspacesService {
 
     this.events.publishInvitationCreated({
       workspaceId,
-      email: input.email,
+      email: normalizedEmail,
       invitedById: invitedByUserId,
     });
 
@@ -405,85 +411,159 @@ export class WorkspacesService {
     verifier: string,
     userId: string,
   ): Promise<{ workspaceId: string }> {
-    const invitation = await this.invitations.findBySelector(selector);
-    if (!invitation) {
-      throw new WorkspacesException(
-        WorkspacesErrorCode.INVITATION_NOT_FOUND,
-        'Invitation not found.',
-      );
-    }
-
     const expectedHash = this.hashToken(selector + verifier);
-    if (invitation.verifierHash !== expectedHash) {
-      throw new WorkspacesException(
-        WorkspacesErrorCode.INVITATION_NOT_FOUND,
-        'Invalid invitation token.',
-      );
-    }
 
-    if (invitation.status === 'ACCEPTED') {
-      throw new WorkspacesException(
-        WorkspacesErrorCode.INVITATION_ALREADY_ACCEPTED,
-        'Invitation already accepted.',
-      );
-    }
-    if (invitation.status === 'REVOKED') {
-      throw new WorkspacesException(
-        WorkspacesErrorCode.INVITATION_REVOKED,
-        'Invitation has been revoked.',
-      );
-    }
-    if (invitation.expiresAt < new Date()) {
-      throw new WorkspacesException(
-        WorkspacesErrorCode.INVITATION_EXPIRED,
-        'Invitation has expired.',
-      );
-    }
+    const accepted = await this.db.transaction(async (tx) => {
+      const [invitation] = await tx
+        .select()
+        .from(invitations)
+        .where(eq(invitations.selector, selector))
+        .for('update');
 
-    const existingMembership = await this.members.findByWorkspaceAndUser(
-      invitation.workspaceId,
-      userId,
-    );
-    if (existingMembership) {
-      throw new WorkspacesException(
-        WorkspacesErrorCode.ALREADY_A_MEMBER,
-        'You are already a member of this workspace.',
-      );
-    }
+      if (
+        !invitation ||
+        !this.hashesEqual(invitation.verifierHash, expectedHash)
+      ) {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_NOT_FOUND,
+          'Invitation not found.',
+        );
+      }
 
-    await this.db.transaction(async (tx) => {
-      await tx
+      const [actor] = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          emailVerifiedAt: users.emailVerifiedAt,
+          status: users.status,
+          deletedAt: users.deletedAt,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+      if (
+        !actor ||
+        actor.deletedAt !== null ||
+        actor.status !== 'ACTIVE' ||
+        !actor.emailVerifiedAt
+      ) {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_EMAIL_NOT_VERIFIED,
+          'Verify your email before accepting an invitation.',
+        );
+      }
+
+      if (
+        normalizeEmailAddress(actor.email) !==
+        normalizeEmailAddress(invitation.email)
+      ) {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_RECIPIENT_MISMATCH,
+          'This invitation was sent to a different email address.',
+        );
+      }
+
+      const now = new Date();
+      if (invitation.status === 'ACCEPTED') {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_ALREADY_ACCEPTED,
+          'Invitation already accepted.',
+        );
+      }
+      if (invitation.status === 'REVOKED') {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_REVOKED,
+          'Invitation has been revoked.',
+        );
+      }
+      if (
+        invitation.status === 'EXPIRED' ||
+        invitation.expiresAt.getTime() <= now.getTime()
+      ) {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_EXPIRED,
+          'Invitation has expired.',
+        );
+      }
+      if (invitation.status !== 'PENDING') {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_NOT_FOUND,
+          'Invitation not found.',
+        );
+      }
+
+      const [existingMembership] = await tx
+        .select({ id: workspaceMembers.id })
+        .from(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, invitation.workspaceId),
+            eq(workspaceMembers.userId, userId),
+            isNull(workspaceMembers.deletedAt),
+          ),
+        )
+        .limit(1);
+
+      if (existingMembership) {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.ALREADY_A_MEMBER,
+          'You are already a member of this workspace.',
+        );
+      }
+
+      const [consumed] = await tx
         .update(invitations)
         .set({
           status: 'ACCEPTED',
           acceptedById: userId,
-          acceptedAt: new Date(),
-          updatedAt: new Date(),
+          acceptedAt: now,
+          updatedAt: now,
         })
-        .where(eq(invitations.id, invitation.id));
+        .where(
+          and(
+            eq(invitations.id, invitation.id),
+            eq(invitations.status, 'PENDING'),
+            gt(invitations.expiresAt, now),
+          ),
+        )
+        .returning();
+
+      if (!consumed) {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_ALREADY_ACCEPTED,
+          'Invitation is no longer available.',
+        );
+      }
 
       await tx.insert(workspaceMembers).values({
-        workspaceId: invitation.workspaceId,
+        workspaceId: consumed.workspaceId,
         userId,
-        role: invitation.role,
+        role: consumed.role,
         status: 'ACTIVE',
-        joinedAt: new Date(),
-        invitationId: invitation.id,
+        joinedAt: now,
+        invitationId: consumed.id,
       });
+
+      return {
+        workspaceId: consumed.workspaceId,
+        email: consumed.email,
+        role: consumed.role,
+      };
     });
 
     this.events.publishInvitationAccepted({
-      workspaceId: invitation.workspaceId,
+      workspaceId: accepted.workspaceId,
       userId,
-      email: invitation.email,
+      email: accepted.email,
     });
     this.events.publishMemberAdded({
-      workspaceId: invitation.workspaceId,
+      workspaceId: accepted.workspaceId,
       userId,
-      role: invitation.role,
+      role: accepted.role,
     });
 
-    return { workspaceId: invitation.workspaceId };
+    return { workspaceId: accepted.workspaceId };
   }
 
   public async getInvitations(
@@ -501,15 +581,55 @@ export class WorkspacesService {
   ): Promise<void> {
     await this.requireRole(workspaceId, userId, 'ADMIN');
 
-    const invitation = await this.invitations.findById(invitationId);
+    const invitation = await this.invitations.findByIdAndWorkspace(
+      invitationId,
+      workspaceId,
+    );
     if (!invitation) {
       throw new WorkspacesException(
         WorkspacesErrorCode.INVITATION_NOT_FOUND,
         'Invitation not found.',
       );
     }
+    if (invitation.status === 'ACCEPTED') {
+      throw new WorkspacesException(
+        WorkspacesErrorCode.INVITATION_ALREADY_ACCEPTED,
+        'Invitation already accepted.',
+      );
+    }
+    if (invitation.status === 'REVOKED') {
+      throw new WorkspacesException(
+        WorkspacesErrorCode.INVITATION_REVOKED,
+        'Invitation has been revoked.',
+      );
+    }
 
-    await this.invitations.revoke(invitation.id);
+    const revoked = await this.invitations.revokeForWorkspace(
+      invitation.id,
+      workspaceId,
+    );
+    if (!revoked) {
+      const latest = await this.invitations.findByIdAndWorkspace(
+        invitationId,
+        workspaceId,
+      );
+      if (latest?.status === 'ACCEPTED') {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_ALREADY_ACCEPTED,
+          'Invitation already accepted.',
+        );
+      }
+      if (latest?.status === 'REVOKED') {
+        throw new WorkspacesException(
+          WorkspacesErrorCode.INVITATION_REVOKED,
+          'Invitation has been revoked.',
+        );
+      }
+      throw new WorkspacesException(
+        WorkspacesErrorCode.INVITATION_NOT_FOUND,
+        'Invitation not found.',
+      );
+    }
   }
 
   public async getMembership(
@@ -581,5 +701,11 @@ export class WorkspacesService {
 
   private hashToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
+  }
+
+  private hashesEqual(storedHash: string, expectedHash: string): boolean {
+    const a = Buffer.from(storedHash, 'utf8');
+    const b = Buffer.from(expectedHash, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
   }
 }

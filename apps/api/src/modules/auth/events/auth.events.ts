@@ -183,6 +183,12 @@ export class AuthEventBus {
     this.emitter.on(AUTH_EVENTS.userLoggedOut, listener);
   }
 
+  onRefreshTokenReused(
+    listener: (payload: RefreshTokenReusedPayload) => void,
+  ): void {
+    this.emitter.on(AUTH_EVENTS.refreshTokenReused, listener);
+  }
+
   onRefreshTokenRotated(
     listener: (payload: RefreshTokenRotatedPayload) => void,
   ): void {

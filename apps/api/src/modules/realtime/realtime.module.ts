@@ -7,9 +7,16 @@ import { BoardsRepository } from '../boards/repositories/boards.repository';
 import { WorkspaceMembersRepository } from '../workspaces/repositories/workspace-members.repository';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { CanvasGateway } from './gateways/canvas.gateway';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [CanvasModule, UsersModule, NotificationsModule, WorkspacesModule],
+  imports: [
+    AuthModule,
+    CanvasModule,
+    UsersModule,
+    NotificationsModule,
+    WorkspacesModule,
+  ],
   providers: [CanvasGateway, BoardsRepository, WorkspaceMembersRepository],
   exports: [CanvasGateway],
 })

@@ -31,6 +31,20 @@ export class InvitationsRepository {
     return row;
   }
 
+  public async findByIdAndWorkspace(
+    id: string,
+    workspaceId: string,
+  ): Promise<InvitationRow | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(invitations)
+      .where(
+        and(eq(invitations.id, id), eq(invitations.workspaceId, workspaceId)),
+      )
+      .limit(1);
+    return row;
+  }
+
   public async findBySelector(
     selector: string,
   ): Promise<InvitationRow | undefined> {
@@ -89,6 +103,29 @@ export class InvitationsRepository {
         updatedAt: new Date(),
       })
       .where(eq(invitations.id, id));
+  }
+
+  public async revokeForWorkspace(
+    id: string,
+    workspaceId: string,
+  ): Promise<InvitationRow | undefined> {
+    const now = new Date();
+    const [revoked] = await this.db
+      .update(invitations)
+      .set({
+        status: 'REVOKED',
+        revokedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(invitations.id, id),
+          eq(invitations.workspaceId, workspaceId),
+          eq(invitations.status, 'PENDING'),
+        ),
+      )
+      .returning();
+    return revoked;
   }
 
   public async expireStale(): Promise<number> {

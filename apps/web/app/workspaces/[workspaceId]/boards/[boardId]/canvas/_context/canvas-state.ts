@@ -80,8 +80,22 @@ export type CanvasAction =
   | { type: 'CLEAR_SELECTION' }
   | { type: 'BRING_TO_FRONT'; payload: string[] }
   | { type: 'SEND_TO_BACK'; payload: string[] }
+  | { type: 'REVERT_LAST_SNAPSHOT' }
+  | { type: 'REPLACE_OBJECT_ID'; payload: { oldId: string; newId: string } }
   | { type: 'UNDO' }
   | { type: 'REDO' };
+
+function remapObjectId(obj: CanvasObject, oldId: string, newId: string): CanvasObject {
+  if (obj.id !== oldId && obj.sourceId !== oldId && obj.targetId !== oldId) {
+    return obj;
+  }
+  return {
+    ...obj,
+    id: obj.id === oldId ? newId : obj.id,
+    sourceId: obj.sourceId === oldId ? newId : obj.sourceId,
+    targetId: obj.targetId === oldId ? newId : obj.targetId,
+  };
+}
 
 function captureHistory(state: CanvasState): CanvasHistory {
   return {
@@ -214,6 +228,19 @@ export function canvasReducer(state: CanvasState, action: CanvasAction): CanvasS
         ),
         history: captureHistory(state),
       };
+    case 'REVERT_LAST_SNAPSHOT': {
+      if (state.history.past.length === 0) return state;
+      const prev = state.history.past[state.history.past.length - 1];
+      if (!prev) return state;
+      return {
+        ...state,
+        objects: prev,
+        history: {
+          past: state.history.past.slice(0, -1) as CanvasObject[][],
+          future: state.history.future,
+        },
+      };
+    }
     case 'UNDO': {
       if (state.history.past.length === 0) return state;
       const prev = state.history.past[state.history.past.length - 1];
@@ -237,6 +264,20 @@ export function canvasReducer(state: CanvasState, action: CanvasAction): CanvasS
         history: {
           past: [...state.history.past, state.objects],
           future: state.history.future.slice(1) as CanvasObject[][],
+        },
+      };
+    }
+    case 'REPLACE_OBJECT_ID': {
+      const { oldId, newId } = action.payload;
+      const remapList = (list: CanvasObject[]) =>
+        list.map((o) => remapObjectId(o, oldId, newId));
+      return {
+        ...state,
+        objects: remapList(state.objects),
+        selectedIds: state.selectedIds.map((id) => (id === oldId ? newId : id)),
+        history: {
+          past: state.history.past.map(remapList),
+          future: state.history.future.map(remapList),
         },
       };
     }

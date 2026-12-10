@@ -2,6 +2,14 @@
 
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { useCanvas, type ToolType, type CanvasObject } from '../_context/canvas-state';
+import {
+  startTemporarySpacePan,
+  stopTemporarySpacePan,
+  shouldAllowDoubleClickEdit,
+  normalizeDragBounds,
+  normalizePathPoints,
+  type SpacePanState,
+} from '../_context/canvas-interaction';
 import { useCanvasSync } from '../_context/canvas-sync';
 import { getStoredUser } from '@/lib/auth';
 import { renderFrame, renderObject } from './canvas-renderer';
@@ -21,6 +29,8 @@ export function CanvasSurface() {
   const panningRef = useRef(false);
   const panOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const spaceRef = useRef(false);
+  const spacePanRef = useRef<SpacePanState>({ active: false, previousTool: null });
+  const [spacePanning, setSpacePanning] = useState(false);
 
   const dragMode = useRef<'none' | 'draw' | 'move' | 'resize' | 'eraser'>('none');
   const resizeHandle = useRef<string | null>(null);
@@ -35,10 +45,26 @@ export function CanvasSurface() {
   const livePaintRef = useRef<number | null>(null);
   const liveDrawRef = useRef<{ id: string; type: CanvasObject['type']; from: { x: number; y: number }; to: { x: number; y: number } } | null>(null);
   const eraserRef = useRef<Set<string>>(new Set());
+  const activeDrawObjRef = useRef<CanvasObject | null>(null);
+  const activeDrawEndRef = useRef<{ x: number; y: number } | null>(null);
+  const activePathPointsRef = useRef<{ x: number; y: number }[]>([]);
+  const activeMoveUpdatesRef = useRef<{ id: string; x: number; y: number }[] | null>(null);
+  const activeResizeResultRef = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+  const preDragObjectsRef = useRef<CanvasObject[]>([]);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [editingText, setEditingText] = useState<{ id: string; text: string } | null>(null);
+  const editingTextRef = useRef<{ id: string; text: string } | null>(null);
+  editingTextRef.current = editingText;
+  const updateEditingText = useCallback(
+    (updater: ((prev: { id: string; text: string } | null) => { id: string; text: string } | null) | { id: string; text: string } | null) => {
+      const next = typeof updater === 'function' ? updater(editingTextRef.current) : updater;
+      editingTextRef.current = next;
+      setEditingText(next);
+    },
+    [],
+  );
   // Editing state for table / codeSnippet pads: tab-separated cells per row.
   // Tables also track rows/cols so the user can grow/shrink the grid.
   const [editingPad, setEditingPad] = useState<{
@@ -47,6 +73,26 @@ export function CanvasSurface() {
     rows: number;
     cols: number;
   } | null>(null);
+  const editingPadRef = useRef<{
+    id: string;
+    value: string;
+    rows: number;
+    cols: number;
+  } | null>(null);
+  editingPadRef.current = editingPad;
+  const updateEditingPad = useCallback(
+    (
+      updater:
+        | ((prev: { id: string; value: string; rows: number; cols: number } | null) => { id: string; value: string; rows: number; cols: number } | null)
+        | { id: string; value: string; rows: number; cols: number }
+        | null,
+    ) => {
+      const next = typeof updater === 'function' ? updater(editingPadRef.current) : updater;
+      editingPadRef.current = next;
+      setEditingPad(next);
+    },
+    [],
+  );
   // Insert-table dialog: canvas position + chosen grid size.
   const [tableInsert, setTableInsert] = useState<{
     x: number;
@@ -54,6 +100,26 @@ export function CanvasSurface() {
     rows: number;
     cols: number;
   } | null>(null);
+  const tableInsertRef = useRef<{
+    x: number;
+    y: number;
+    rows: number;
+    cols: number;
+  } | null>(null);
+  tableInsertRef.current = tableInsert;
+  const updateTableInsert = useCallback(
+    (
+      updater:
+        | ((prev: { x: number; y: number; rows: number; cols: number } | null) => { x: number; y: number; rows: number; cols: number } | null)
+        | { x: number; y: number; rows: number; cols: number }
+        | null,
+    ) => {
+      const next = typeof updater === 'function' ? updater(tableInsertRef.current) : updater;
+      tableInsertRef.current = next;
+      setTableInsert(next);
+    },
+    [],
+  );
 
   const lockedObjectIds = useRef(new Set<string>());
   lockedObjectIds.current = new Set(
@@ -109,6 +175,8 @@ export function CanvasSurface() {
   }
 
   function handleDoubleClick(e: React.MouseEvent) {
+    if (!shouldAllowDoubleClickEdit(stateRef.current.activeTool)) return;
+    if (editingTextRef.current || editingPadRef.current || tableInsertRef.current) return;
     const rect = canvasRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -125,12 +193,12 @@ export function CanvasSurface() {
       if (obj.type === 'table') {
         const t = obj.table ?? { rows: 3, cols: 3, cells: [['', '', ''], ['', '', ''], ['', '', '']] };
         const grid = t.cells.map((row) => row.join('\t')).join('\n');
-        setEditingPad({ id: obj.id, value: grid, rows: t.rows, cols: t.cols });
+        updateEditingPad({ id: obj.id, value: grid, rows: t.rows, cols: t.cols });
         requestLock(obj.id);
         return;
       }
       if (obj.type === 'codeSnippet') {
-        setEditingPad({ id: obj.id, value: obj.text || '', rows: 1, cols: 1 });
+        updateEditingPad({ id: obj.id, value: obj.text || '', rows: 1, cols: 1 });
         requestLock(obj.id);
         return;
       }
@@ -138,41 +206,48 @@ export function CanvasSurface() {
   }
 
   function handlePadCommit() {
-    if (!editingPad) return;
-    const obj = stateRef.current.objects.find(o => o.id === editingPad.id);
+    const pad = editingPadRef.current;
+    if (!pad) return;
+    updateEditingPad(null);
+    const obj = stateRef.current.objects.find(o => o.id === pad.id);
     if (obj) {
       if (obj.type === 'table') {
         // Build rows from the textarea (one line per row, cells tab-separated),
         // then pad/trim to the user-chosen rows/cols.
-        const typed = editingPad.value.split('\n').map((r) => r.split('\t'));
+        const typed = pad.value.split('\n').map((r) => r.split('\t'));
         const cells: string[][] = [];
-        for (let r = 0; r < editingPad.rows; r++) {
+        for (let r = 0; r < pad.rows; r++) {
           const src = typed[r] ?? [];
           const row: string[] = [];
-          for (let c = 0; c < editingPad.cols; c++) row.push(src[c] ?? '');
+          for (let c = 0; c < pad.cols; c++) row.push(src[c] ?? '');
           cells.push(row);
         }
-        const table = { rows: editingPad.rows, cols: editingPad.cols, cells };
-        dispatch({ type: 'UPDATE_OBJECT', payload: { id: obj.id, table } });
-        void persistUpdate({ ...obj, table });
-      } else {
-        dispatch({ type: 'UPDATE_OBJECT', payload: { id: obj.id, text: editingPad.value } });
-        void persistUpdate({ ...obj, text: editingPad.value });
+        const table = { rows: pad.rows, cols: pad.cols, cells };
+        const prevGrid = (obj.table?.cells ?? []).map((row) => row.join('\t')).join('\n');
+        const nextGrid = cells.map((row) => row.join('\t')).join('\n');
+        if (prevGrid !== nextGrid || obj.table?.rows !== pad.rows || obj.table?.cols !== pad.cols) {
+          dispatch({ type: 'UPDATE_OBJECT', payload: { id: obj.id, table } });
+          void persistUpdate({ ...obj, table });
+        }
+      } else if ((obj.text ?? '') !== pad.value) {
+        dispatch({ type: 'UPDATE_OBJECT', payload: { id: obj.id, text: pad.value } });
+        void persistUpdate({ ...obj, text: pad.value });
       }
     }
-    releaseLock(editingPad.id);
-    setEditingPad(null);
+    releaseLock(pad.id);
   }
 
-  function handlePadCancel() {
-    if (!editingPad) return;
-    releaseLock(editingPad.id);
-    setEditingPad(null);
-  }
+  const handlePadCancel = useCallback(() => {
+    const pad = editingPadRef.current;
+    if (!pad) return;
+    updateEditingPad(null);
+    releaseLock(pad.id);
+  }, [releaseLock, updateEditingPad]);
 
   function handleTableInsert() {
-    if (!tableInsert) return;
-    const { x, y, rows, cols } = tableInsert;
+    const pending = tableInsertRef.current;
+    if (!pending) return;
+    const { x, y, rows, cols } = pending;
     const cells = Array.from({ length: rows }, () =>
       Array.from({ length: cols }, () => ''),
     );
@@ -191,36 +266,45 @@ export function CanvasSurface() {
       zIndex: state.objects.length,
       table: { rows, cols, cells },
     };
-    setTableInsert(null);
-    dispatch({ type: 'ADD_OBJECT', payload: newObj, batch: true });
-    dispatch({ type: 'SELECT', payload: [newObj.id] });
-    dispatch({ type: 'SET_ACTIVE_TOOL', payload: 'select' });
+    updateTableInsert(null);
+    dispatch({ type: 'ADD_OBJECT', payload: newObj });
     void persistCreate(newObj);
     const grid = cells.map((row) => row.join('\t')).join('\n');
-    setEditingPad({ id: newObj.id, value: grid, rows, cols });
+    updateEditingPad({ id: newObj.id, value: grid, rows, cols });
     requestLock(newObj.id);
   }
 
   function handleTextEditCommit() {
-    if (!editingText) return;
-    dispatch({ type: 'UPDATE_OBJECT', payload: { id: editingText.id, text: editingText.text } });
-    const obj = stateRef.current.objects.find(o => o.id === editingText.id);
-    if (obj) void persistUpdate({ ...obj, text: editingText.text });
-    releaseLock(editingText.id);
-    setEditingText(null);
+    const currentText = editingTextRef.current;
+    if (!currentText) return;
+    updateEditingText(null);
+    const obj = stateRef.current.objects.find(o => o.id === currentText.id);
+    if (obj && (obj.text ?? '') !== currentText.text) {
+      dispatch({ type: 'UPDATE_OBJECT', payload: { id: currentText.id, text: currentText.text } });
+      void persistUpdate({ ...obj, text: currentText.text });
+    }
+    releaseLock(currentText.id);
   }
 
-  function handleTextEditCancel() {
-    if (!editingText) return;
-    releaseLock(editingText.id);
-    setEditingText(null);
-  }
+  const handleTextEditCancel = useCallback(() => {
+    const currentText = editingTextRef.current;
+    if (!currentText) return;
+    updateEditingText(null);
+    releaseLock(currentText.id);
+  }, [releaseLock, updateEditingText]);
 
-  function startTextEdit(id: string) {
-    const obj = stateRef.current.objects.find(o => o.id === id);
+  function startTextEdit(id: string, fallbackObj?: CanvasObject) {
+    const obj = stateRef.current.objects.find(o => o.id === id) ?? fallbackObj;
     if (!obj) return;
     const baked = (obj.type === 'text' && obj.text === 'Text') || (obj.type === 'stickyNote' && obj.text === 'Note');
-    setEditingText({ id, text: baked ? '' : (obj.text || '') });
+    updateEditingText({ id, text: baked ? '' : (obj.text || '') });
+    requestLock(id);
+  }
+
+  function startCodeEdit(id: string, fallbackObj?: CanvasObject) {
+    const obj = stateRef.current.objects.find(o => o.id === id) ?? fallbackObj;
+    if (!obj) return;
+    updateEditingPad({ id, value: obj.text || '', rows: 1, cols: 1 });
     requestLock(id);
   }
 
@@ -263,6 +347,33 @@ export function CanvasSurface() {
   }
 
   function handlePointerDown(e: React.PointerEvent) {
+    if (e.button === 1 || spaceRef.current) {
+      const rect = canvasRef.current!.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch { /* already captured or inactive */ }
+      panningRef.current = true;
+      panOriginRef.current = { x: sx - state.pan.x, y: sy - state.pan.y };
+      containerRef.current?.classList.add('cursor-grabbing');
+      return;
+    }
+
+    // Commit or cancel any active editor before starting a new canvas action.
+    if (editingTextRef.current) {
+      handleTextEditCommit();
+      return;
+    }
+    if (editingPadRef.current) {
+      handlePadCommit();
+      return;
+    }
+    if (tableInsertRef.current) {
+      updateTableInsert(null);
+      return;
+    }
+
     const rect = canvasRef.current!.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -270,13 +381,6 @@ export function CanvasSurface() {
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch { /* already captured or inactive */ }
-
-    if (e.button === 1 || spaceRef.current) {
-      panningRef.current = true;
-      panOriginRef.current = { x: sx - state.pan.x, y: sy - state.pan.y };
-      containerRef.current?.classList.add('cursor-grabbing');
-      return;
-    }
 
     const pos = screenToCanvas(sx, sy);
 
@@ -300,6 +404,8 @@ export function CanvasSurface() {
           resizeHandle.current = handle;
           resizeIdRef.current = obj.id;
           originRef.current = pos;
+          preDragObjectsRef.current = [obj];
+          activeResizeResultRef.current = null;
           requestLock(obj.id);
           return;
         }
@@ -316,8 +422,11 @@ export function CanvasSurface() {
           dragMode.current = 'move';
           moveStartRef.current = pos;
           moveIdsRef.current = ids;
+          const movingObjs = state.objects.filter(o => ids.includes(o.id));
+          preDragObjectsRef.current = movingObjs;
+          activeMoveUpdatesRef.current = null;
           selectedSnapshot.current = new Map(
-            state.objects.filter(o => ids.includes(o.id)).map(o => [o.id, { x: o.x, y: o.y }]),
+            movingObjs.map(o => [o.id, { x: o.x, y: o.y }]),
           );
           for (const id of ids) requestLock(id);
           return;
@@ -346,11 +455,15 @@ export function CanvasSurface() {
       return;
     }
 
-    if (e.detail > 1) return;
+    if (state.activeTool === 'table') {
+      updateTableInsert({ x: pos.x, y: pos.y, rows: 3, cols: 3 });
+      return;
+    }
 
     const id = crypto.randomUUID();
     dispatch({ type: 'SNAPSHOT' });
     if (state.activeTool === 'path') {
+      const startPoints = [{ x: pos.x, y: pos.y }];
       const newPath: CanvasObject = {
         id,
         type: 'path',
@@ -363,19 +476,19 @@ export function CanvasSurface() {
         stroke: state.strokeColor,
         strokeWidth: state.strokeWidth,
         opacity: state.opacity / 100,
-        points: [{ x: pos.x, y: pos.y }],
+        points: startPoints,
         zIndex: state.objects.length,
       };
       dispatch({ type: 'ADD_OBJECT', payload: newPath, batch: true });
       drawingRef.current = id;
       originRef.current = pos;
+      activeDrawObjRef.current = newPath;
+      activeDrawEndRef.current = pos;
+      activePathPointsRef.current = [...startPoints];
+      strokeBufferRef.current = [];
       dragMode.current = 'draw';
       liveDrawRef.current = { id, type: 'path', from: pos, to: pos };
       startLivePaint();
-      return;
-    }
-    if (state.activeTool === 'table') {
-      setTableInsert({ x: pos.x, y: pos.y, rows: 3, cols: 3 });
       return;
     }
     const isContainer = state.activeTool === 'codeSnippet';
@@ -402,9 +515,21 @@ export function CanvasSurface() {
     dispatch({ type: 'ADD_OBJECT', payload: newObj, batch: true });
     drawingRef.current = id;
     originRef.current = pos;
+    activeDrawObjRef.current = newObj;
+    activeDrawEndRef.current = pos;
     dragMode.current = 'draw';
-    if (state.activeTool === 'rectangle' || state.activeTool === 'ellipse' || state.activeTool === 'line' || state.activeTool === 'arrow'
-      || state.activeTool === 'star' || state.activeTool === 'triangle' || state.activeTool === 'diamond' || state.activeTool === 'pentagon' || state.activeTool === 'hexagon') {
+    if (
+      state.activeTool === 'rectangle' ||
+      state.activeTool === 'ellipse' ||
+      state.activeTool === 'line' ||
+      state.activeTool === 'arrow' ||
+      state.activeTool === 'connector' ||
+      state.activeTool === 'star' ||
+      state.activeTool === 'triangle' ||
+      state.activeTool === 'diamond' ||
+      state.activeTool === 'pentagon' ||
+      state.activeTool === 'hexagon'
+    ) {
       liveDrawRef.current = { id, type: state.activeTool, from: pos, to: pos };
       startLivePaint();
     }
@@ -430,9 +555,7 @@ export function CanvasSurface() {
     try {
       const obj = st.objects.find(o => o.id === ld.id);
       if (ld.type === 'path') {
-        const committed = obj?.points ?? [];
-        const tail = strokeBufferRef.current;
-        const pts = [...committed, ...tail];
+        const pts = activePathPointsRef.current.length > 0 ? activePathPointsRef.current : (obj?.points ?? []);
         if (pts.length === 1) {
           ctx.beginPath();
           ctx.arc(pts[0]!.x, pts[0]!.y, Math.max((obj?.strokeWidth ?? st.strokeWidth) / 2, 1), 0, Math.PI * 2);
@@ -450,11 +573,18 @@ export function CanvasSurface() {
           ctx.stroke();
         }
       } else if (obj) {
+        const end = activeDrawEndRef.current;
+        const ox = originRef.current?.x ?? obj.x;
+        const oy = originRef.current?.y ?? obj.y;
+        const liveObj =
+          end && obj.type !== 'codeSnippet'
+            ? { ...obj, width: end.x - ox, height: end.y - oy }
+            : obj;
         ctx.save();
-        ctx.translate(obj.x, obj.y);
-        ctx.rotate((obj.rotation * Math.PI) / 180);
-        ctx.globalAlpha = obj.opacity;
-        renderObject(ctx, { ...obj, x: 0, y: 0 });
+        ctx.translate(liveObj.x, liveObj.y);
+        ctx.rotate((liveObj.rotation * Math.PI) / 180);
+        ctx.globalAlpha = liveObj.opacity;
+        renderObject(ctx, { ...liveObj, x: 0, y: 0 });
         ctx.restore();
       }
     } finally {
@@ -533,12 +663,13 @@ export function CanvasSurface() {
         x: (selectedSnapshot.current.get(id)?.x || 0) + dx,
         y: (selectedSnapshot.current.get(id)?.y || 0) + dy,
       }));
+      activeMoveUpdatesRef.current = updates;
       scheduleDragFlush(() => {
         dispatch({ type: 'UPDATE_OBJECTS', payload: updates, batch: true });
         // Real-time: broadcast the moved objects so collaborators see the
         // drag live, not just on pointer-up.
         for (const u of updates) {
-          const o = stateRef.current.objects.find(x => x.id === u.id);
+          const o = preDragObjectsRef.current.find(x => x.id === u.id) ?? stateRef.current.objects.find(x => x.id === u.id);
           if (o) broadcastObjectUpdate({ ...o, x: u.x, y: u.y });
         }
       });
@@ -546,17 +677,18 @@ export function CanvasSurface() {
     }
 
     if (dragMode.current === 'resize' && originRef.current) {
-      const obj = stateRef.current.objects.find(o => o.id === resizeIdRef.current);
-      if (obj && resizeHandle.current) {
-        const result = handleResize(obj, resizeHandle.current, originRef.current, pos);
+      const baseObj = preDragObjectsRef.current[0] ?? stateRef.current.objects.find(o => o.id === resizeIdRef.current);
+      if (baseObj && resizeHandle.current) {
+        const result = handleResize(baseObj, resizeHandle.current, originRef.current, pos);
+        activeResizeResultRef.current = result;
         scheduleDragFlush(() => {
           dispatch({
             type: 'RESIZE_OBJECT',
-            payload: { id: obj.id, ...result },
+            payload: { id: baseObj.id, ...result },
             batch: true,
           });
           // Real-time: broadcast the resized object mid-drag.
-          broadcastObjectUpdate({ ...obj, ...result });
+          broadcastObjectUpdate({ ...baseObj, ...result });
         });
       }
       return;
@@ -577,23 +709,21 @@ export function CanvasSurface() {
     }
 
     if (dragMode.current !== 'draw' || !drawingRef.current || !originRef.current) return;
-    const drawing = stateRef.current.objects.find(o => o.id === drawingRef.current);
+    const drawing = activeDrawObjRef.current ?? stateRef.current.objects.find(o => o.id === drawingRef.current);
     if (drawing?.type === 'path') {
-      const flushed = drawing.points ?? [];
-      const buffered = strokeBufferRef.current;
-      const last = buffered.length > 0 ? buffered[buffered.length - 1] : flushed[flushed.length - 1];
+      const ptsList = activePathPointsRef.current;
+      const last = ptsList[ptsList.length - 1];
       if (last && (Math.abs(pos.x - last.x) >= 2 / state.zoom || Math.abs(pos.y - last.y) >= 2 / state.zoom)) {
-        buffered.push({ x: pos.x, y: pos.y });
+        ptsList.push({ x: pos.x, y: pos.y });
         if (liveDrawRef.current) liveDrawRef.current.to = pos;
+        const snapshotPts = [...ptsList];
         scheduleDragFlush(() => {
-          const d = stateRef.current.objects.find(o => o.id === drawingRef.current);
-          if (!d || strokeBufferRef.current.length === 0) return;
-          const pts = [...(d.points ?? []), ...strokeBufferRef.current];
-          strokeBufferRef.current = [];
-          const updated = { ...d, points: pts };
+          const d = activeDrawObjRef.current ?? stateRef.current.objects.find(o => o.id === drawingRef.current);
+          if (!d) return;
+          const updated = { ...d, points: snapshotPts };
           dispatch({
             type: 'UPDATE_OBJECT',
-            payload: { id: d.id, points: pts },
+            payload: { id: d.id, points: snapshotPts },
             batch: true,
           });
           // Live-broadcast the growing stroke so collaborators see the
@@ -606,6 +736,7 @@ export function CanvasSurface() {
     const drawId = drawingRef.current;
     const ox = originRef.current.x;
     const oy = originRef.current.y;
+    activeDrawEndRef.current = pos;
     if (liveDrawRef.current) liveDrawRef.current.to = pos;
     scheduleDragFlush(() => {
       const width = pos.x - ox;
@@ -617,7 +748,7 @@ export function CanvasSurface() {
       });
       // Real-time: broadcast the growing shape (rectangle/ellipse/line/
       // arrow) so collaborators see it draw live.
-      const d = stateRef.current.objects.find(o => o.id === drawId);
+      const d = activeDrawObjRef.current ?? stateRef.current.objects.find(o => o.id === drawId);
       if (d) broadcastObjectUpdate({ ...d, width, height });
     });
   }
@@ -632,74 +763,85 @@ export function CanvasSurface() {
     const current = stateRef.current;
     if (dragMode.current === 'draw' && drawingRef.current && originRef.current) {
       stopLivePaint();
-      const obj = current.objects.find(o => o.id === drawingRef.current);
+      const obj = activeDrawObjRef.current ?? current.objects.find(o => o.id === drawingRef.current);
       if (obj) {
         if (obj.type === 'path') {
-          const pts = obj.points ?? [];
-          if (pts.length < 2) {
-            dispatch({ type: 'DELETE_OBJECTS', payload: [drawingRef.current] });
+          const pts = activePathPointsRef.current.length > 0 ? activePathPointsRef.current : (obj.points ?? []);
+          const box = normalizePathPoints(pts);
+          if (!box) {
+            dispatch({ type: 'REVERT_LAST_SNAPSHOT' });
           } else {
-            const xs = pts.map(p => p.x);
-            const ys = pts.map(p => p.y);
-            const minX = Math.min(...xs);
-            const minY = Math.min(...ys);
-            const maxX = Math.max(...xs);
-            const maxY = Math.max(...ys);
             const normalized: CanvasObject = {
               ...obj,
-              x: minX,
-              y: minY,
-              width: maxX - minX,
-              height: maxY - minY,
-              points: pts.map(p => ({ x: p.x - minX, y: p.y - minY })),
+              ...box,
             };
-            dispatch({ type: 'UPDATE_OBJECT', payload: normalized });
-            dispatch({ type: 'SELECT', payload: [normalized.id] });
+            dispatch({ type: 'UPDATE_OBJECT', payload: normalized, batch: true });
             void persistCreate(normalized, { batch: true });
           }
         } else {
-          const tiny = Math.abs(obj.width) < 3 && Math.abs(obj.height) < 3;
+          const end = activeDrawEndRef.current ?? originRef.current;
+          const rawWidth = end.x - originRef.current.x;
+          const rawHeight = end.y - originRef.current.y;
+          const tiny = Math.abs(rawWidth) < 3 && Math.abs(rawHeight) < 3;
           const isNote = obj.type === 'text' || obj.type === 'stickyNote' || obj.type === 'table' || obj.type === 'codeSnippet';
           if (tiny && !isNote) {
-            dispatch({ type: 'DELETE_OBJECTS', payload: [drawingRef.current] });
+            dispatch({ type: 'REVERT_LAST_SNAPSHOT' });
           } else {
-            const normalized = tiny
+            const bounds = tiny
               ? {
-                  ...obj,
+                  x: obj.x,
+                  y: obj.y,
                   width: obj.type === 'stickyNote' ? 160 : obj.type === 'table' ? 240 : obj.type === 'codeSnippet' ? 260 : 20,
                   height: obj.type === 'stickyNote' ? 100 : obj.type === 'table' ? 140 : obj.type === 'codeSnippet' ? 120 : 20,
                 }
-              : obj;
-            if (tiny) {
-              dispatch({
-                type: 'UPDATE_OBJECT',
-                payload: { id: obj.id, width: normalized.width, height: normalized.height },
-              });
-            }
-            dispatch({ type: 'SELECT', payload: [normalized.id] });
+              : normalizeDragBounds(obj.type, obj.x, obj.y, rawWidth, rawHeight);
+            const normalized: CanvasObject = {
+              ...obj,
+              ...bounds,
+            };
+            dispatch({
+              type: 'UPDATE_OBJECT',
+              payload: normalized,
+              batch: true,
+            });
             void persistCreate(normalized, { batch: true });
-            if (obj.type === 'text') startTextEdit(normalized.id);
+            if (obj.type === 'text' || obj.type === 'stickyNote') startTextEdit(normalized.id, normalized);
+            else if (obj.type === 'codeSnippet') startCodeEdit(normalized.id, normalized);
           }
         }
       }
-      // One-shot tools: after drawing/creating once, revert to select so a
-      // second use requires deliberately re-picking the tool from the bar.
-      const drawnObj = current.objects.find(o => o.id === drawingRef.current);
-      const oneShot: CanvasObject['type'][] = [
-        'rectangle', 'ellipse', 'line', 'arrow', 'path', 'text', 'stickyNote',
-        'star', 'triangle', 'diamond', 'pentagon', 'hexagon', 'table', 'codeSnippet',
-      ];
-      if (drawnObj && oneShot.includes(drawnObj.type)) {
-        dispatch({ type: 'SET_ACTIVE_TOOL', payload: 'select' });
-      }
     } else if (dragMode.current === 'move' && moveIdsRef.current.length > 0) {
-      const moved = moveIdsRef.current
-        .map(id => current.objects.find(o => o.id === id))
-        .filter((o): o is CanvasObject => Boolean(o));
-      if (moved.length > 0) void persistUpdateMany(moved);
+      const updates = activeMoveUpdatesRef.current;
+      if (updates && updates.length > 0) {
+        const updateMap = new Map(updates.map(u => [u.id, u]));
+        const moved = moveIdsRef.current
+          .map(id => {
+            const base = preDragObjectsRef.current.find(o => o.id === id) ?? current.objects.find(o => o.id === id);
+            const u = updateMap.get(id);
+            return base && u ? { ...base, x: u.x, y: u.y } : null;
+          })
+          .filter((o): o is CanvasObject => Boolean(o));
+        if (moved.length > 0) {
+          dispatch({ type: 'UPDATE_OBJECTS', payload: updates, batch: true });
+          void persistUpdateMany(moved);
+        }
+      } else {
+        dispatch({ type: 'REVERT_LAST_SNAPSHOT' });
+      }
     } else if (dragMode.current === 'resize' && resizeIdRef.current) {
-      const obj = current.objects.find(o => o.id === resizeIdRef.current);
-      if (obj) void persistUpdate(obj);
+      const result = activeResizeResultRef.current;
+      const base = preDragObjectsRef.current[0] ?? current.objects.find(o => o.id === resizeIdRef.current);
+      if (result && base) {
+        const updated = { ...base, ...result };
+        dispatch({
+          type: 'RESIZE_OBJECT',
+          payload: { id: updated.id, x: updated.x, y: updated.y, width: updated.width, height: updated.height },
+          batch: true,
+        });
+        void persistUpdate(updated);
+      } else {
+        dispatch({ type: 'REVERT_LAST_SNAPSHOT' });
+      }
     }
     for (const id of [...moveIdsRef.current, resizeIdRef.current].filter(Boolean)) {
       releaseLock(id as string);
@@ -709,6 +851,28 @@ export function CanvasSurface() {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
     } catch { /* ignore */ }
+    resetPointerInteractionRefs();
+  }
+
+  function resetPointerInteractionRefs() {
+    if (dragFlushRef.current !== null) {
+      cancelAnimationFrame(dragFlushRef.current);
+      dragFlushRef.current = null;
+    }
+    dragWorkRef.current = null;
+    if (livePaintRef.current !== null) {
+      cancelAnimationFrame(livePaintRef.current);
+      livePaintRef.current = null;
+    }
+    liveDrawRef.current = null;
+    strokeBufferRef.current = [];
+    activeDrawObjRef.current = null;
+    activeDrawEndRef.current = null;
+    activePathPointsRef.current = [];
+    activeMoveUpdatesRef.current = null;
+    activeResizeResultRef.current = null;
+    preDragObjectsRef.current = [];
+    dragStatsRef.current = { events: 0, frames: 0 };
     drawingRef.current = null;
     originRef.current = null;
     panningRef.current = false;
@@ -721,38 +885,109 @@ export function CanvasSurface() {
     moveStartRef.current = null;
   }
 
+  const endSpacePan = useCallback(() => {
+    const { nextState, restoredTool } = stopTemporarySpacePan(spacePanRef.current);
+    spacePanRef.current = nextState;
+    spaceRef.current = false;
+    setSpacePanning(false);
+    panningRef.current = false;
+    containerRef.current?.classList.remove('cursor-grab');
+    containerRef.current?.classList.remove('cursor-grabbing');
+    if (restoredTool) {
+      dispatch({ type: 'SET_ACTIVE_TOOL', payload: restoredTool });
+    }
+  }, [dispatch]);
+
+  const cancelPointerInteraction = useCallback(() => {
+    const mode = dragMode.current;
+    if (mode === 'draw' || mode === 'move' || mode === 'resize') {
+      dispatch({ type: 'REVERT_LAST_SNAPSHOT' });
+      if (mode === 'move' || mode === 'resize') {
+        for (const obj of preDragObjectsRef.current) {
+          broadcastObjectUpdate(obj);
+        }
+      }
+    }
+    for (const id of [...moveIdsRef.current, resizeIdRef.current].filter(Boolean)) {
+      releaseLock(id as string);
+    }
+    resetPointerInteractionRefs();
+  }, [broadcastObjectUpdate, dispatch, releaseLock]);
+
+  function handlePointerCancel(e: React.PointerEvent) {
+    cancelPointerInteraction();
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch { /* ignore */ }
+  }
+
+  const cancelCurrentInteractionAndSelect = useCallback(() => {
+    cancelPointerInteraction();
+    if (editingTextRef.current) handleTextEditCancel();
+    if (editingPadRef.current) handlePadCancel();
+    if (tableInsertRef.current) {
+      updateTableInsert(null);
+    }
+    setContextMenu(null);
+    spacePanRef.current = { active: false, previousTool: null };
+    spaceRef.current = false;
+    setSpacePanning(false);
+    containerRef.current?.classList.remove('cursor-grab');
+    containerRef.current?.classList.remove('cursor-grabbing');
+    dispatch({ type: 'CLEAR_SELECTION' });
+    dispatch({ type: 'SET_ACTIVE_TOOL', payload: 'select' });
+  }, [cancelPointerInteraction, dispatch, handlePadCancel, handleTextEditCancel, updateTableInsert]);
+
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelCurrentInteractionAndSelect();
+        return;
+      }
       const target = e.target as HTMLElement | null;
-      if (editingText) return;
+      if (editingTextRef.current || editingPadRef.current || tableInsertRef.current) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
       if (e.code === 'Space') {
-        spaceRef.current = true;
-        containerRef.current?.classList.add('cursor-grab');
+        e.preventDefault();
+        if (!e.repeat) {
+          spacePanRef.current = startTemporarySpacePan(
+            spacePanRef.current,
+            stateRef.current.activeTool,
+          );
+          spaceRef.current = true;
+          setSpacePanning(true);
+          containerRef.current?.classList.add('cursor-grab');
+        }
+        return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.selectedIds.length > 0 && !state.selectedIds.some(id => lockedObjectIds.current.has(id))) {
           dispatch({ type: 'DELETE_OBJECTS', payload: state.selectedIds });
           void persistDelete(state.selectedIds);
         }
+        return;
       }
-      if (e.ctrlKey && e.key === 'z') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
         const st = stateRef.current;
-        const target = st.history.past[st.history.past.length - 1];
-        if (!target) return;
-        dispatch({ type: 'UNDO' });
-        void syncSnapshot(st.objects, target);
+        if (e.shiftKey) {
+          const targetSnap = st.history.future[0];
+          if (!targetSnap) return;
+          dispatch({ type: 'REDO' });
+          void syncSnapshot(st.objects, targetSnap);
+        } else {
+          const targetSnap = st.history.past[st.history.past.length - 1];
+          if (!targetSnap) return;
+          dispatch({ type: 'UNDO' });
+          void syncSnapshot(st.objects, targetSnap);
+        }
+        return;
       }
-      if (e.ctrlKey && e.key === 'Z') {
-        const st = stateRef.current;
-        const target = st.history.future[0];
-        if (!target) return;
-        dispatch({ type: 'REDO' });
-        void syncSnapshot(st.objects, target);
-      }
-      if (e.key === 'Escape') { dispatch({ type: 'CLEAR_SELECTION' }); }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const tool: Record<string, ToolType> = {
           v: 'select', r: 'rectangle', o: 'ellipse', l: 'line',
@@ -764,17 +999,30 @@ export function CanvasSurface() {
     }
     function handleKeyUp(e: KeyboardEvent) {
       if (e.code === 'Space') {
-        spaceRef.current = false;
-        containerRef.current?.classList.remove('cursor-grab');
+        endSpacePan();
+      }
+    }
+    function handleWindowBlur() {
+      endSpacePan();
+      cancelPointerInteraction();
+    }
+    function handleVisibilityChange() {
+      if (document.hidden) {
+        endSpacePan();
+        cancelPointerInteraction();
       }
     }
     window.addEventListener('keydown', handleKey);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [state.selectedIds, editingText, dispatch, persistDelete, syncSnapshot]);
+  }, [state.selectedIds, dispatch, persistDelete, syncSnapshot, endSpacePan, cancelPointerInteraction, cancelCurrentInteractionAndSelect]);
 
   useEffect(() => {
     const cvs = canvasRef.current;
@@ -802,11 +1050,19 @@ export function CanvasSurface() {
         <canvas
           ref={canvasRef}
           data-canvas="surface"
-          className="h-full w-full cursor-default"
+          className={`h-full w-full touch-none ${
+            spacePanning
+              ? 'cursor-grab'
+              : state.activeTool === 'select'
+                ? 'cursor-default'
+                : state.activeTool === 'text'
+                  ? 'cursor-text'
+                  : 'cursor-crosshair'
+          }`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onContextMenu={handleContextMenu}
           onDoubleClick={handleDoubleClick}
         />
@@ -872,23 +1128,37 @@ export function CanvasSurface() {
           const width = Math.max(obj.width * state.zoom, 220);
           return (
             <>
-              <div className="absolute inset-0 z-50" onClick={() => handleTextEditCommit()} />
+              <div
+                className="absolute inset-0 z-50"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handleTextEditCommit();
+                }}
+              />
               <div
                 className="absolute z-50 rounded-lg border border-primary-500/60 bg-surface-800/95 p-1 shadow-xl backdrop-blur-sm"
                 style={{ left, top, width, minHeight: 44 }}
+                onMouseDown={(e) => {
+                  if ((e.target as HTMLElement).tagName !== 'TEXTAREA') e.preventDefault();
+                }}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => e.stopPropagation()}
+                onDoubleClick={e => e.stopPropagation()}
               >
                 <textarea
                   autoFocus
                   value={editingText.text}
-                  onChange={e => setEditingText({ ...editingText, text: e.target.value })}
+                  onChange={e => updateEditingText({ ...editingText, text: e.target.value })}
                   onBlur={handleTextEditCommit}
                   onKeyDown={e => {
                     if (e.key === 'Escape') {
+                      e.preventDefault();
                       e.stopPropagation();
-                      handleTextEditCancel();
+                      cancelCurrentInteractionAndSelect();
                     }
                   }}
                   className="h-full min-h-[36px] w-full resize-none bg-transparent p-1 text-sm text-surface-100 outline-none"
+                  onPointerDown={e => e.stopPropagation()}
                   onClick={e => e.stopPropagation()}
                 />
               </div>
@@ -905,10 +1175,28 @@ export function CanvasSurface() {
           const height = Math.max(obj.height * state.zoom, 140);
           return (
             <>
-              <div className="absolute inset-0 z-50" onClick={() => handlePadCommit()} />
               <div
-                className="absolute z-50 rounded-lg border border-primary-500/60 bg-surface-800/95 p-1 shadow-xl backdrop-blur-sm"
+                className="absolute inset-0 z-50"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  handlePadCommit();
+                }}
+              />
+              <div
+                tabIndex={-1}
+                className="absolute z-50 rounded-lg border border-primary-500/60 bg-surface-800/95 p-1 shadow-xl backdrop-blur-sm outline-none"
                 style={{ left, top, width, height }}
+                onMouseDown={(e) => {
+                  if ((e.target as HTMLElement).tagName !== 'TEXTAREA') e.preventDefault();
+                }}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => e.stopPropagation()}
+                onDoubleClick={e => e.stopPropagation()}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    handlePadCommit();
+                  }
+                }}
               >
                 <div className="mb-1 flex items-center justify-between px-1">
                   <span className="text-[10px] font-medium uppercase tracking-wider text-surface-500">
@@ -917,28 +1205,36 @@ export function CanvasSurface() {
                   {!isCode && (
                     <div className="flex items-center gap-1.5 text-[10px] text-surface-400">
                       <button
-                        onClick={(e) => { e.stopPropagation(); setEditingPad(p => p ? { ...p, rows: Math.max(1, p.rows - 1) } : p); }}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => { e.stopPropagation(); updateEditingPad(p => p ? { ...p, rows: Math.max(1, p.rows - 1) } : p); }}
                         className="flex h-4 w-4 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Remove row"
                         aria-label="Remove row"
                       >−</button>
                       <span>{editingPad.rows} × {editingPad.cols}</span>
                       <button
-                        onClick={(e) => { e.stopPropagation(); setEditingPad(p => p ? { ...p, rows: Math.min(20, p.rows + 1) } : p); }}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => { e.stopPropagation(); updateEditingPad(p => p ? { ...p, rows: Math.min(20, p.rows + 1) } : p); }}
                         className="flex h-4 w-4 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Add row"
                         aria-label="Add row"
                       >+</button>
                       <span className="mx-0.5 text-surface-600">/</span>
                       <button
-                        onClick={(e) => { e.stopPropagation(); setEditingPad(p => p ? { ...p, cols: Math.max(1, p.cols - 1) } : p); }}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => { e.stopPropagation(); updateEditingPad(p => p ? { ...p, cols: Math.max(1, p.cols - 1) } : p); }}
                         className="flex h-4 w-4 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Remove column"
                         aria-label="Remove column"
                       >−</button>
                       <span>{editingPad.cols}</span>
                       <button
-                        onClick={(e) => { e.stopPropagation(); setEditingPad(p => p ? { ...p, cols: Math.min(12, p.cols + 1) } : p); }}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => { e.stopPropagation(); updateEditingPad(p => p ? { ...p, cols: Math.min(12, p.cols + 1) } : p); }}
                         className="flex h-4 w-4 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Add column"
                         aria-label="Add column"
@@ -949,18 +1245,19 @@ export function CanvasSurface() {
                 <textarea
                   autoFocus
                   value={editingPad.value}
-                  onChange={e => setEditingPad({ ...editingPad, value: e.target.value })}
-                  onBlur={handlePadCommit}
+                  onChange={e => updateEditingPad({ ...editingPad, value: e.target.value })}
                   onKeyDown={e => {
                     if (e.key === 'Escape') {
+                      e.preventDefault();
                       e.stopPropagation();
-                      handlePadCancel();
+                      cancelCurrentInteractionAndSelect();
                     }
                   }}
                   spellCheck={false}
                   className={`h-[calc(100%-22px)] w-full resize-none bg-surface-950 p-2 text-xs text-surface-100 outline-none ${
                     isCode ? 'font-mono' : ''
                   }`}
+                  onPointerDown={e => e.stopPropagation()}
                   onClick={e => e.stopPropagation()}
                 />
               </div>
@@ -972,11 +1269,19 @@ export function CanvasSurface() {
           const top = tableInsert.y * state.zoom + state.pan.y;
           return (
             <>
-              <div className="absolute inset-0 z-50" onClick={() => setTableInsert(null)} />
+              <div
+                className="absolute inset-0 z-50"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  updateTableInsert(null);
+                }}
+              />
               <div
                 className="absolute z-50 w-56 rounded-lg border border-primary-500/60 bg-surface-800/95 p-3 shadow-xl backdrop-blur-sm"
                 style={{ left, top }}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
               >
                 <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-surface-500">
                   Insert table
@@ -986,14 +1291,16 @@ export function CanvasSurface() {
                     <span className="text-xs text-surface-400">Rows</span>
                     <div className="flex items-center gap-1.5 text-xs text-surface-200">
                       <button
-                        onClick={() => setTableInsert((t) => t ? { ...t, rows: Math.max(1, t.rows - 1) } : t)}
+                        type="button"
+                        onClick={() => updateTableInsert((t) => t ? { ...t, rows: Math.max(1, t.rows - 1) } : t)}
                         className="flex h-5 w-5 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Remove row"
                         aria-label="Remove row"
                       >−</button>
                       <span className="w-6 text-center tabular-nums">{tableInsert.rows}</span>
                       <button
-                        onClick={() => setTableInsert((t) => t ? { ...t, rows: Math.min(20, t.rows + 1) } : t)}
+                        type="button"
+                        onClick={() => updateTableInsert((t) => t ? { ...t, rows: Math.min(20, t.rows + 1) } : t)}
                         className="flex h-5 w-5 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Add row"
                         aria-label="Add row"
@@ -1004,14 +1311,16 @@ export function CanvasSurface() {
                     <span className="text-xs text-surface-400">Columns</span>
                     <div className="flex items-center gap-1.5 text-xs text-surface-200">
                       <button
-                        onClick={() => setTableInsert((t) => t ? { ...t, cols: Math.max(1, t.cols - 1) } : t)}
+                        type="button"
+                        onClick={() => updateTableInsert((t) => t ? { ...t, cols: Math.max(1, t.cols - 1) } : t)}
                         className="flex h-5 w-5 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Remove column"
                         aria-label="Remove column"
                       >−</button>
                       <span className="w-6 text-center tabular-nums">{tableInsert.cols}</span>
                       <button
-                        onClick={() => setTableInsert((t) => t ? { ...t, cols: Math.min(12, t.cols + 1) } : t)}
+                        type="button"
+                        onClick={() => updateTableInsert((t) => t ? { ...t, cols: Math.min(12, t.cols + 1) } : t)}
                         className="flex h-5 w-5 items-center justify-center rounded bg-surface-700 hover:bg-surface-600"
                         title="Add column"
                         aria-label="Add column"
@@ -1021,13 +1330,15 @@ export function CanvasSurface() {
                 </div>
                 <div className="mt-3 flex gap-2">
                   <button
+                    type="button"
                     onClick={handleTableInsert}
                     className="flex-1 rounded-lg bg-primary-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-500"
                   >
                     Insert
                   </button>
                   <button
-                    onClick={() => setTableInsert(null)}
+                    type="button"
+                    onClick={() => updateTableInsert(null)}
                     className="rounded-lg border border-surface-700 px-3 py-1.5 text-xs text-surface-400 hover:text-white"
                   >
                     Cancel

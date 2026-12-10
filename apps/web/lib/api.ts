@@ -58,6 +58,19 @@ async function refreshAccessToken(): Promise<string> {
   finally { if (refreshPromise === pending) refreshPromise = null; }
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
+function boundedSignal(signal?: AbortSignal | null): AbortSignal | undefined {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') {
+    return signal ?? undefined;
+  }
+  const timeout = AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS);
+  if (signal && typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([signal, timeout]);
+  }
+  return signal ?? timeout;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (BASE_URL === 'MISSING_NEXT_PUBLIC_API_URL') {
     throw new Error('NEXT_PUBLIC_API_URL is not set. Add your API URL to the deployment environment.');
@@ -67,18 +80,36 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (!(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const send = () => fetch(`${BASE_URL}${path}`, { ...options, headers });
-  let res = await send();
-  const isCredentialEntry = path === '/auth/login' || path === '/auth/register';
-  if (res.status === 401 && token && !isCredentialEntry) {
-    if (sessionRevision() !== revision) throw new ApiError(409, 'SESSION_CHANGED', 'Your account changed. Retry this action.');
-    const currentToken = localStorage.getItem('accessToken');
-    if (!currentToken) throw new ApiError(401, 'SESSION_EXPIRED', 'Please sign in again.');
-    const newToken = currentToken !== token ? currentToken : await refreshAccessToken();
-    if (sessionRevision() !== revision) throw new ApiError(409, 'SESSION_CHANGED', 'Your account changed. Retry this action.');
-    headers.set('Authorization', `Bearer ${newToken}`);
+  const send = () => {
+    try {
+      return fetch(`${BASE_URL}${path}`, {
+        ...options,
+        headers,
+        signal: boundedSignal(options.signal),
+      });
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  };
+  let res: Response;
+  try {
     res = await send();
-    if (res.status === 401 && localStorage.getItem('accessToken') === newToken) expireSession();
+    const isCredentialEntry = path === '/auth/login' || path === '/auth/register';
+    if (res.status === 401 && token && !isCredentialEntry) {
+      if (sessionRevision() !== revision) throw new ApiError(409, 'SESSION_CHANGED', 'Your account changed. Retry this action.');
+      const currentToken = localStorage.getItem('accessToken');
+      if (!currentToken) throw new ApiError(401, 'SESSION_EXPIRED', 'Please sign in again.');
+      const newToken = currentToken !== token ? currentToken : await refreshAccessToken();
+      if (sessionRevision() !== revision) throw new ApiError(409, 'SESSION_CHANGED', 'Your account changed. Retry this action.');
+      headers.set('Authorization', `Bearer ${newToken}`);
+      res = await send();
+      if (res.status === 401 && localStorage.getItem('accessToken') === newToken) expireSession();
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new ApiError(504, 'REQUEST_TIMEOUT', 'Request timed out. Check your connection and try again.');
+    }
+    throw err;
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

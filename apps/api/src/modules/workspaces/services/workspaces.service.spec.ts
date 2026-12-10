@@ -105,11 +105,14 @@ describe('WorkspacesService', () => {
           provide: InvitationsRepository,
           useValue: {
             create: jest.fn(),
+            findById: jest.fn(),
+            findByIdAndWorkspace: jest.fn(),
             findBySelector: jest.fn(),
             listByWorkspace: jest.fn(),
             findPendingByEmail: jest.fn(),
             accept: jest.fn(),
             revoke: jest.fn(),
+            revokeForWorkspace: jest.fn(),
             expireStale: jest.fn(),
             countPendingByWorkspace: jest.fn(),
           },
@@ -443,57 +446,159 @@ describe('WorkspacesService', () => {
     });
 
     describe('acceptInvitation', () => {
-      it('accepts a valid invitation and creates membership', async () => {
-        const invitationWithMatchingHash = {
-          ...mockInvitation,
-          verifierHash: createHash('sha256')
-            .update('sel1verifier')
-            .digest('hex'),
-        };
-        invitationsRepo.findBySelector.mockResolvedValue(
-          invitationWithMatchingHash,
-        );
-        members.findByWorkspaceAndUser.mockResolvedValue(undefined);
+      const validHash = createHash('sha256')
+        .update('sel1verifier')
+        .digest('hex');
 
+      function mockAcceptTx(opts: {
+        invitation?: InvitationRow | undefined;
+        actor?: {
+          id: string;
+          email: string;
+          emailVerifiedAt: Date | null;
+          status: string;
+          deletedAt: Date | null;
+        };
+        existingMembership?: { id: string };
+        consumed?: InvitationRow | undefined;
+        insertError?: Error;
+      }) {
+        let selectCount = 0;
         const tx = {
+          select: jest.fn().mockImplementation(() => ({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockImplementation(() => {
+                selectCount++;
+                if (selectCount === 1) {
+                  return {
+                    for: jest
+                      .fn()
+                      .mockResolvedValue(
+                        opts.invitation ? [opts.invitation] : [],
+                      ),
+                  };
+                }
+                if (selectCount === 2) {
+                  return {
+                    limit: jest
+                      .fn()
+                      .mockResolvedValue(opts.actor ? [opts.actor] : []),
+                  };
+                }
+                return {
+                  limit: jest
+                    .fn()
+                    .mockResolvedValue(
+                      opts.existingMembership ? [opts.existingMembership] : [],
+                    ),
+                };
+              }),
+            }),
+          })),
           update: jest.fn().mockReturnValue({
             set: jest.fn().mockReturnValue({
-              where: jest.fn().mockResolvedValue(undefined),
+              where: jest.fn().mockReturnValue({
+                returning: jest
+                  .fn()
+                  .mockResolvedValue(opts.consumed ? [opts.consumed] : []),
+              }),
             }),
           }),
           insert: jest.fn().mockReturnValue({
-            values: jest.fn().mockResolvedValue(undefined),
+            values: opts.insertError
+              ? jest.fn().mockRejectedValue(opts.insertError)
+              : jest.fn().mockResolvedValue(undefined),
           }),
         };
         db.transaction.mockImplementation(
-          async (cb: (t: typeof tx) => Promise<void>) => cb(tx),
+          async (cb: (t: typeof tx) => Promise<unknown>) => cb(tx),
         );
+        return tx;
+      }
+
+      it('accepts a valid invitation with normalized email and publishes events after commit', async () => {
+        const invitationWithMatchingHash = {
+          ...mockInvitation,
+          email: 'new@member.com',
+          verifierHash: validHash,
+        };
+        mockAcceptTx({
+          invitation: invitationWithMatchingHash,
+          actor: {
+            id: 'u3',
+            email: '  New@Member.COM ',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          consumed: { ...invitationWithMatchingHash, status: 'ACCEPTED' },
+        });
 
         const result = await service.acceptInvitation('sel1', 'verifier', 'u3');
         expect(result.workspaceId).toBe('w1');
-        expect(events.publishInvitationAccepted).toHaveBeenCalled();
-        expect(events.publishMemberAdded).toHaveBeenCalled();
+        expect(events.publishInvitationAccepted).toHaveBeenCalledTimes(1);
+        expect(events.publishMemberAdded).toHaveBeenCalledTimes(1);
       });
 
       it('throws when selector is unknown', async () => {
-        invitationsRepo.findBySelector.mockResolvedValue(undefined);
+        mockAcceptTx({ invitation: undefined });
 
         await expect(
           service.acceptInvitation('bad', 'x', 'u3'),
         ).rejects.toThrow('Invitation not found.');
       });
 
+      it('throws when actor email is unverified', async () => {
+        mockAcceptTx({
+          invitation: { ...mockInvitation, verifierHash: validHash },
+          actor: {
+            id: 'u3',
+            email: 'new@member.com',
+            emailVerifiedAt: null,
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+        });
+
+        await expect(
+          service.acceptInvitation('sel1', 'verifier', 'u3'),
+        ).rejects.toThrow('Verify your email');
+        expect(events.publishInvitationAccepted).not.toHaveBeenCalled();
+      });
+
+      it('throws when actor email does not match invitation recipient', async () => {
+        mockAcceptTx({
+          invitation: { ...mockInvitation, verifierHash: validHash },
+          actor: {
+            id: 'u3',
+            email: 'other@member.com',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+        });
+
+        await expect(
+          service.acceptInvitation('sel1', 'verifier', 'u3'),
+        ).rejects.toThrow('different email address');
+        expect(events.publishInvitationAccepted).not.toHaveBeenCalled();
+      });
+
       it('throws when already accepted', async () => {
-        const invitationWithMatchingHash = {
-          ...mockInvitation,
-          status: 'ACCEPTED' as const,
-          verifierHash: createHash('sha256')
-            .update('sel1verifier')
-            .digest('hex'),
-        };
-        invitationsRepo.findBySelector.mockResolvedValue(
-          invitationWithMatchingHash,
-        );
+        mockAcceptTx({
+          invitation: {
+            ...mockInvitation,
+            status: 'ACCEPTED' as const,
+            verifierHash: validHash,
+          },
+          actor: {
+            id: 'u3',
+            email: 'new@member.com',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+        });
 
         await expect(
           service.acceptInvitation('sel1', 'verifier', 'u3'),
@@ -501,16 +606,20 @@ describe('WorkspacesService', () => {
       });
 
       it('throws when revoked', async () => {
-        const invitationWithMatchingHash = {
-          ...mockInvitation,
-          status: 'REVOKED' as const,
-          verifierHash: createHash('sha256')
-            .update('sel1verifier')
-            .digest('hex'),
-        };
-        invitationsRepo.findBySelector.mockResolvedValue(
-          invitationWithMatchingHash,
-        );
+        mockAcceptTx({
+          invitation: {
+            ...mockInvitation,
+            status: 'REVOKED' as const,
+            verifierHash: validHash,
+          },
+          actor: {
+            id: 'u3',
+            email: 'new@member.com',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+        });
 
         await expect(
           service.acceptInvitation('sel1', 'verifier', 'u3'),
@@ -518,16 +627,20 @@ describe('WorkspacesService', () => {
       });
 
       it('throws when expired', async () => {
-        const invitationWithMatchingHash = {
-          ...mockInvitation,
-          expiresAt: new Date(500_000_000),
-          verifierHash: createHash('sha256')
-            .update('sel1verifier')
-            .digest('hex'),
-        };
-        invitationsRepo.findBySelector.mockResolvedValue(
-          invitationWithMatchingHash,
-        );
+        mockAcceptTx({
+          invitation: {
+            ...mockInvitation,
+            expiresAt: new Date(500_000_000),
+            verifierHash: validHash,
+          },
+          actor: {
+            id: 'u3',
+            email: 'new@member.com',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+        });
 
         await expect(
           service.acceptInvitation('sel1', 'verifier', 'u3'),
@@ -535,20 +648,75 @@ describe('WorkspacesService', () => {
       });
 
       it('throws when user already belongs to workspace', async () => {
-        const invitationWithMatchingHash = {
-          ...mockInvitation,
-          verifierHash: createHash('sha256')
-            .update('sel1verifier')
-            .digest('hex'),
-        };
-        invitationsRepo.findBySelector.mockResolvedValue(
-          invitationWithMatchingHash,
-        );
-        members.findByWorkspaceAndUser.mockResolvedValue(mockMemberEntry);
+        mockAcceptTx({
+          invitation: { ...mockInvitation, verifierHash: validHash },
+          actor: {
+            id: 'u2',
+            email: 'new@member.com',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          existingMembership: { id: 'm2' },
+        });
 
         await expect(
           service.acceptInvitation('sel1', 'verifier', 'u2'),
         ).rejects.toThrow('already a member');
+      });
+
+      it('publishes no events when transaction rolls back on membership insert error', async () => {
+        mockAcceptTx({
+          invitation: { ...mockInvitation, verifierHash: validHash },
+          actor: {
+            id: 'u3',
+            email: 'new@member.com',
+            emailVerifiedAt: new Date(),
+            status: 'ACTIVE',
+            deletedAt: null,
+          },
+          consumed: {
+            ...mockInvitation,
+            verifierHash: validHash,
+            status: 'ACCEPTED',
+          },
+          insertError: new Error('db constraint failure'),
+        });
+
+        await expect(
+          service.acceptInvitation('sel1', 'verifier', 'u3'),
+        ).rejects.toThrow('db constraint failure');
+        expect(events.publishInvitationAccepted).not.toHaveBeenCalled();
+        expect(events.publishMemberAdded).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('revokeInvitation', () => {
+      it('rejects revoking an invitation that belongs to another workspace', async () => {
+        members.findByWorkspaceAndUser.mockResolvedValue(mockOwnership);
+        policy.isAtLeast.mockReturnValue(true);
+        invitationsRepo.findByIdAndWorkspace.mockResolvedValue(undefined);
+
+        await expect(
+          service.revokeInvitation('w1', 'inv-from-w2', 'u1'),
+        ).rejects.toThrow('Invitation not found.');
+        expect(invitationsRepo.revokeForWorkspace).not.toHaveBeenCalled();
+      });
+
+      it('revokes a pending invitation belonging to the admin workspace', async () => {
+        members.findByWorkspaceAndUser.mockResolvedValue(mockOwnership);
+        policy.isAtLeast.mockReturnValue(true);
+        invitationsRepo.findByIdAndWorkspace.mockResolvedValue(mockInvitation);
+        invitationsRepo.revokeForWorkspace.mockResolvedValue({
+          ...mockInvitation,
+          status: 'REVOKED',
+        });
+
+        await service.revokeInvitation('w1', 'inv1', 'u1');
+        expect(invitationsRepo.revokeForWorkspace).toHaveBeenCalledWith(
+          'inv1',
+          'w1',
+        );
       });
     });
   });

@@ -1,8 +1,11 @@
 import { Injectable, Logger, Inject } from '@nestjs/common';
 import {
+  and,
   DATABASE,
   eq,
+  identities,
   sessions,
+  users,
   type Db,
   type DbExecutor,
   type IdentityRow,
@@ -29,6 +32,22 @@ import {
 export interface LoginMetadata {
   ip: string | null;
   userAgent: string | null;
+}
+
+export interface SessionSummary {
+  id: string;
+  deviceName: string | null;
+  browser: string | null;
+  ip: string | null;
+  lastActiveAt: Date;
+  createdAt: Date;
+  expiresAt: Date;
+  isCurrent: boolean;
+}
+
+export interface ChangePasswordResult {
+  revokedSessionIds: readonly string[];
+  requiresReauthentication: true;
 }
 
 export interface AuthenticatedSession {
@@ -337,6 +356,93 @@ export class AuthService {
     };
   }
 
+  public async listActiveSessions(
+    userId: string,
+    currentSessionId: string | null,
+  ): Promise<SessionSummary[]> {
+    const rows = await this.sessions.listActiveForUser(userId);
+    return rows.map((row) => ({
+      id: row.id,
+      deviceName: row.deviceName ?? null,
+      browser: browserFromUserAgent(row.userAgent),
+      ip: row.ipAddress ?? null,
+      lastActiveAt: row.lastUsedAt ?? row.createdAt,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      isCurrent: Boolean(currentSessionId && row.id === currentSessionId),
+    }));
+  }
+
+  public async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const revoked = await this.sessions.revokeOwned(sessionId, userId);
+    if (!revoked) {
+      throw new AuthException(
+        AuthErrorCode.SESSION_NOT_FOUND,
+        'Session not found.',
+      );
+    }
+    this.events.publishUserLoggedOut(userId, sessionId);
+  }
+
+  /**
+   * Rotate the user's password after verifying the current password,
+   * revoke every live session inside the same transaction, and publish
+   * `PasswordChanged` post-commit.
+   */
+  public async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<ChangePasswordResult> {
+    const user = await this.users.findByIdWithPassword(userId);
+    if (!user || user.deletedAt !== null || user.status !== 'ACTIVE') {
+      throw new AuthException(
+        AuthErrorCode.UNAUTHENTICATED,
+        'Account is unavailable.',
+      );
+    }
+
+    const ok = await this.passwords.verify(user.passwordHash, currentPassword);
+    if (!ok) {
+      throw new AuthException(
+        AuthErrorCode.INVALID_CURRENT_PASSWORD,
+        'Current password is incorrect.',
+      );
+    }
+
+    const newHash = await this.passwords.hash(newPassword);
+    const now = new Date();
+
+    const revokedIds = await this.db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ passwordHash: newHash, updatedAt: now })
+        .where(eq(users.id, userId));
+
+      await tx
+        .update(identities)
+        .set({ passwordHash: newHash })
+        .where(
+          and(eq(identities.userId, userId), eq(identities.provider, 'EMAIL')),
+        );
+
+      const liveSessions = await this.sessions.listLiveForUser(userId, tx);
+      const ids: string[] = [];
+      for (const s of liveSessions) {
+        await this.sessions.revoke(s.id, tx);
+        ids.push(s.id);
+      }
+      return ids;
+    });
+
+    this.events.publishPasswordChanged(userId, revokedIds);
+
+    return {
+      revokedSessionIds: revokedIds,
+      requiresReauthentication: true,
+    };
+  }
+
   // ─────────────────────────────────────────────────────────────────────
   // Internal helpers
   // ─────────────────────────────────────────────────────────────────────
@@ -408,6 +514,7 @@ export class AuthService {
   }> {
     const access = await this.tokens.signAccessToken({
       sub: user.id,
+      sid: sessionId,
       role: user.isAdmin ? 'ADMIN' : 'USER',
     });
     const refresh = await this.tokens.signRefreshToken({
@@ -427,4 +534,14 @@ export class AuthService {
   private sessionExpiresAtIn(session: SessionRow): Date {
     return new Date(Date.now() + SESSION_DEFAULT_TTL_SECONDS * 1000);
   }
+}
+
+function browserFromUserAgent(userAgent: string | null): string | null {
+  if (!userAgent) return null;
+  if (/Edg\//.test(userAgent)) return 'Microsoft Edge';
+  if (/Chrome\//.test(userAgent)) return 'Chrome';
+  if (/Firefox\//.test(userAgent)) return 'Firefox';
+  if (/Safari\//.test(userAgent) && !/Chrome\//.test(userAgent))
+    return 'Safari';
+  return userAgent.slice(0, 80);
 }

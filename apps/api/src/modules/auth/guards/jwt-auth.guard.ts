@@ -11,8 +11,10 @@ import { AuthException, AuthErrorCode } from '../errors/auth.errors';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { ALLOW_UNVERIFIED_KEY } from '../decorators/allow-unverified.decorator';
 import { TokenService } from '../services/token.service';
+import { SessionRepository } from '../repositories/session.repository';
 import { UserRepository } from '../repositories/user.repository';
 import type { CurrentUser } from '../interfaces/current-user.interface';
+import type { AccessTokenPayload } from '../interfaces/jwt-payload.interface';
 
 const BEARER_RE = /^Bearer\s+(.+)$/;
 
@@ -39,6 +41,8 @@ export class JwtAuthGuard implements CanActivate {
     @Inject(Reflector) private readonly reflector: Reflector,
     @Inject(TokenService) private readonly tokenService: TokenService,
     @Inject(UserRepository) private readonly userRepository: UserRepository,
+    @Inject(SessionRepository)
+    private readonly sessionRepository: SessionRepository,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -60,13 +64,9 @@ export class JwtAuthGuard implements CanActivate {
       );
     }
 
-    let payload = { sub: '' };
+    let verified: AccessTokenPayload;
     try {
-      // TokenService.verifyAccessToken returns AccessTokenPayload,
-      // which guarantees a string `sub`. The cast keeps older
-      // refactors safe without changing the asserted invariant.
-      const verified = await this.tokenService.verifyAccessToken(match[1]);
-      payload = { sub: verified.sub };
+      verified = await this.tokenService.verifyAccessToken(match[1]);
     } catch (err) {
       // Verification failures are auth issues, never engineering bugs.
       this.logger.warn(
@@ -79,8 +79,25 @@ export class JwtAuthGuard implements CanActivate {
       );
     }
 
-    const user = await this.userRepository.findByIdWithPassword(payload.sub);
-    if (!user || user.deletedAt !== null) {
+    const sid =
+      typeof verified.sid === 'string' && verified.sid.length > 0
+        ? verified.sid
+        : null;
+    const impersonatorId =
+      typeof verified.impersonatorId === 'string' &&
+      verified.impersonatorId.length > 0
+        ? verified.impersonatorId
+        : null;
+
+    if ((!sid && !impersonatorId) || (sid && impersonatorId)) {
+      throw new AuthException(
+        AuthErrorCode.UNAUTHENTICATED,
+        'Authentication required.',
+      );
+    }
+
+    const user = await this.userRepository.findByIdWithPassword(verified.sub);
+    if (!user || user.deletedAt !== null || user.status === 'DELETED') {
       throw new AuthException(
         AuthErrorCode.UNAUTHENTICATED,
         'Authenticated user no longer exists.',
@@ -95,6 +112,36 @@ export class JwtAuthGuard implements CanActivate {
         AuthErrorCode.UNAUTHENTICATED,
         'Account is suspended.',
       );
+    }
+
+    if (sid) {
+      const session = await this.sessionRepository.findById(sid);
+      if (
+        !session ||
+        session.userId !== user.id ||
+        session.revokedAt !== null ||
+        session.expiresAt.getTime() <= Date.now()
+      ) {
+        throw new AuthException(
+          AuthErrorCode.UNAUTHENTICATED,
+          'Session is invalid or has expired.',
+        );
+      }
+    } else if (impersonatorId) {
+      const impersonator =
+        await this.userRepository.findByIdWithPassword(impersonatorId);
+      if (
+        !impersonator ||
+        impersonator.deletedAt !== null ||
+        impersonator.status !== 'ACTIVE' ||
+        !impersonator.isAdmin ||
+        impersonator.id === user.id
+      ) {
+        throw new AuthException(
+          AuthErrorCode.UNAUTHENTICATED,
+          'Impersonation session is no longer valid.',
+        );
+      }
     }
 
     const allowUnverified = this.reflector.getAllAndOverride<boolean>(
@@ -115,6 +162,8 @@ export class JwtAuthGuard implements CanActivate {
       status: user.status,
       emailVerifiedAt: user.emailVerifiedAt,
       isAdmin: user.isAdmin,
+      sessionId: sid,
+      impersonatorId,
     };
 
     (request as unknown as { user: CurrentUser }).user = current;

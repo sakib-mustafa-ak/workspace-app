@@ -15,4 +15,6 @@ export interface CurrentUser {
   status: UserStatus;
   emailVerifiedAt: Date | null;
   isAdmin: boolean;
+  sessionId?: string | null;
+  impersonatorId?: string | null;
 }

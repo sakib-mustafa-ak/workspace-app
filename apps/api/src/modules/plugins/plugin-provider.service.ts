@@ -38,9 +38,10 @@ export class PluginProviderService {
   ready(provider: Provider) {
     const settings = this.settings(provider);
     return Boolean(
-      settings.clientId &&
-      settings.clientSecret &&
-      this.config.get('plugins.encryptionKey'),
+      settings.clientId?.trim() &&
+      settings.clientSecret?.trim() &&
+      this.config.get<string>('plugins.encryptionKey')?.trim() &&
+      this.config.get<string>('app.publicBaseUrl')?.trim(),
     );
   }
 

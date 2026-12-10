@@ -14,6 +14,8 @@ export const WorkspacesErrorCode = {
   ALREADY_A_MEMBER: 'WORKSPACE.ALREADY_A_MEMBER',
   TRANSFER_SAME_USER: 'WORKSPACE.TRANSFER_SAME_USER',
   WORKSPACE_ARCHIVED: 'WORKSPACE.ARCHIVED',
+  INVITATION_RECIPIENT_MISMATCH: 'WORKSPACE.INVITATION_RECIPIENT_MISMATCH',
+  INVITATION_EMAIL_NOT_VERIFIED: 'WORKSPACE.INVITATION_EMAIL_NOT_VERIFIED',
 } as const;
 
 export type WorkspacesErrorCode =
@@ -33,6 +35,8 @@ const STATUS_BY_CODE: Readonly<Record<WorkspacesErrorCode, number>> = {
   [WorkspacesErrorCode.ALREADY_A_MEMBER]: 409,
   [WorkspacesErrorCode.TRANSFER_SAME_USER]: 422,
   [WorkspacesErrorCode.WORKSPACE_ARCHIVED]: 423,
+  [WorkspacesErrorCode.INVITATION_RECIPIENT_MISMATCH]: 403,
+  [WorkspacesErrorCode.INVITATION_EMAIL_NOT_VERIFIED]: 403,
 };
 
 export class WorkspacesException extends HttpException {

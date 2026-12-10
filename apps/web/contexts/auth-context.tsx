@@ -20,7 +20,7 @@ import {
   type User,
 } from '@/lib/auth';
 import { clearCredentials, sessionRevision } from '@/lib/session-credentials';
-import { AuthSession } from '@/lib/auth-session';
+import { AuthSession, resolvePostLoginRoute } from '@/lib/auth-session';
 import { workspacesApi } from '@/lib/workspaces';
 
 const session = new AuthSession({
@@ -36,9 +36,11 @@ type AuthContextType = {
   user: User | null;
   loading: boolean;
   error: string | null;
+  loginRedirectPath: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, name: string) => Promise<void>;
   logout: () => Promise<void>;
+  endLocalSession: (redirectTo?: string) => void;
   refreshUser: () => Promise<void>;
 };
 
@@ -47,7 +49,12 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { user, loading, error } = useSyncExternalStore(session.subscribe, session.getSnapshot, () => serverSnapshot);
   const [signingOut, setSigningOut] = useState(false);
+  const [loginRedirectPath, setLoginRedirectPath] = useState<string | null>(null);
   const router = useRouter();
+
+  useEffect(() => {
+    if (user) setLoginRedirectPath(null);
+  }, [user]);
 
   useEffect(() => {
     void session.initialize();
@@ -65,15 +72,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string) => {
+      setLoginRedirectPath(null);
       const res = await apiLogin(email, password);
       session.accept(res.user);
 
-      if (!res.user.emailVerifiedAt) {
-        router.push('/auth/check-email');
-        return;
-      }
-      const workspaces = await workspacesApi.list().catch(() => []);
-      router.push(workspaces.length === 0 ? '/onboarding' : '/dashboard');
+      const destination = await resolvePostLoginRoute(res.user, () =>
+        workspacesApi.list(),
+      );
+      router.push(destination);
     },
     [router],
   );
@@ -82,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = useCallback(
     async (email: string, password: string, name: string) => {
+      setLoginRedirectPath(null);
       const res = await apiRegister(email, password, name);
       session.accept(res.user);
       router.push('/auth/check-email');
@@ -89,9 +96,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [router],
   );
 
+  const endLocalSession = useCallback(
+    (redirectTo = '/auth/login') => {
+      setLoginRedirectPath(redirectTo);
+      session.clear();
+      router.replace(redirectTo);
+    },
+    [router],
+  );
+
   const logout = useCallback(async () => {
     if (signingOut) return;
     setSigningOut(true);
+    setLoginRedirectPath('/auth/login');
     const pending = apiLogout();
     session.clear();
     router.push('/auth/login');
@@ -100,7 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [router, signingOut]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, error, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, error, loginRedirectPath, login, register, logout, endLocalSession, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

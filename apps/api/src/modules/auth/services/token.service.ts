@@ -57,17 +57,20 @@ export class TokenService {
   public async signAccessToken(payload: {
     sub: string;
     role?: 'USER' | 'ADMIN';
+    sid?: string;
     impersonatorId?: string;
   }): Promise<{ token: string; expiresInSeconds: number }> {
     const body: AccessTokenPayload = {
       v: JWT_ACCESS_PAYLOAD_VERSION,
       sub: payload.sub,
       role: payload.role ?? 'USER',
+      ...(payload.sid ? { sid: payload.sid } : {}),
       impersonatorId: payload.impersonatorId,
     };
     const token = await new SignJWT({
       v: body.v,
       role: body.role,
+      ...(body.sid ? { sid: body.sid } : {}),
       impersonatorId: body.impersonatorId,
     })
       .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })

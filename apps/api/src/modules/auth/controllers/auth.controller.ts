@@ -1,11 +1,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Inject,
   Logger,
+  Param,
+  ParseUUIDPipe,
   Post,
   Req,
 } from '@nestjs/common';
@@ -30,7 +33,14 @@ import { Public } from '../decorators/public.decorator';
 import { AllowUnverified } from '../decorators/allow-unverified.decorator';
 import { Throttle } from '@nestjs/throttler';
 import type { CurrentUser as CurrentUserModel } from '../interfaces/current-user.interface';
-import { AuthResponseDto, UserProfileDto } from '../dto/auth-response.dto';
+import {
+  AuthResponseDto,
+  ChangePasswordResponseDto,
+  SessionSummaryDto,
+  UserProfileDto,
+} from '../dto/auth-response.dto';
+import { ChangePasswordDto } from '../dto/change-password.dto';
+import { AuthErrorCode, AuthException } from '../errors/auth.errors';
 import { LoginDto } from '../dto/login.dto';
 import { RefreshDto } from '../dto/refresh.dto';
 import { RegisterDto } from '../dto/register.dto';
@@ -355,12 +365,101 @@ export class AuthController {
       isAdmin: fresh.isAdmin,
     };
   }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Change password for authenticated user' })
+  @ApiOkResponse({
+    description: 'Password changed. All sessions revoked.',
+    type: ChangePasswordResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Current password is incorrect or new password is too weak.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing, invalid, or revoked session token.',
+  })
+  @ApiForbiddenResponse({
+    description: 'Email not verified or impersonation session not permitted.',
+  })
+  public async changePassword(
+    @CurrentUser() user: CurrentUserModel,
+    @Body() body: ChangePasswordDto,
+  ): Promise<ChangePasswordResponseDto> {
+    assertNotImpersonating(
+      user,
+      'Impersonation sessions cannot change account passwords.',
+    );
+    return this.auth.changePassword(
+      user.id,
+      body.currentPassword,
+      body.newPassword,
+    );
+  }
+
+  @Get('sessions')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List active sessions for the authenticated user' })
+  @ApiOkResponse({ type: [SessionSummaryDto] })
+  @ApiForbiddenResponse({
+    description: 'Email not verified or impersonation session not permitted.',
+  })
+  public async listSessions(
+    @CurrentUser() user: CurrentUserModel,
+  ): Promise<SessionSummaryDto[]> {
+    assertNotImpersonating(
+      user,
+      'Impersonation sessions cannot list account sessions.',
+    );
+    const list = await this.auth.listActiveSessions(
+      user.id,
+      user.sessionId ?? null,
+    );
+    return list.map((s) => ({
+      id: s.id,
+      deviceName: s.deviceName,
+      browser: s.browser,
+      ip: s.ip,
+      lastActiveAt: s.lastActiveAt.toISOString(),
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString(),
+      isCurrent: s.isCurrent,
+    }));
+  }
+
+  @Delete('sessions/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke one of the authenticated user sessions' })
+  @ApiNoContentResponse({ description: 'Session revoked.' })
+  @ApiForbiddenResponse({
+    description: 'Email not verified or impersonation session not permitted.',
+  })
+  public async revokeSession(
+    @CurrentUser() user: CurrentUserModel,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<void> {
+    assertNotImpersonating(
+      user,
+      'Impersonation sessions cannot revoke account sessions.',
+    );
+    await this.auth.revokeSession(user.id, id);
+  }
 }
 
 // ───────────────────────────────────────────────────────────────────────
 // Pure helpers — kept here so this file owns transport-shape choices;
 // `AuthService` never imports from this module.
 // ───────────────────────────────────────────────────────────────────────
+
+function assertNotImpersonating(user: CurrentUserModel, message: string): void {
+  if (user.impersonatorId) {
+    throw new AuthException(AuthErrorCode.FORBIDDEN, message);
+  }
+}
 
 /**
  * Best-effort extraction of connection metadata so audit-logging later

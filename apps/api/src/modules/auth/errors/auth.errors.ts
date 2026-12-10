@@ -18,6 +18,7 @@ export const AuthErrorCode = {
   INVALID_REFRESH_TOKEN: 'AUTH.INVALID_REFRESH_TOKEN',
   REFRESH_TOKEN_EXPIRED: 'AUTH.REFRESH_TOKEN_EXPIRED',
   REFRESH_TOKEN_REVOKED: 'AUTH.REFRESH_TOKEN_REVOKED',
+  SESSION_NOT_FOUND: 'AUTH.SESSION_NOT_FOUND',
   UNAUTHENTICATED: 'AUTH.UNAUTHENTICATED',
   FORBIDDEN: 'AUTH.FORBIDDEN',
   // ── Email verification (Part V-A) ────────────────────────────────
@@ -26,7 +27,8 @@ export const AuthErrorCode = {
   VERIFICATION_TOKEN_CONSUMED: 'AUTH.VERIFICATION_TOKEN_CONSUMED',
   EMAIL_ALREADY_VERIFIED: 'AUTH.EMAIL_ALREADY_VERIFIED',
   EMAIL_NOT_VERIFIED: 'AUTH.EMAIL_NOT_VERIFIED',
-  // ── Password reset (Part V-A) ───────────────────────────────────
+  // ── Password reset / change (Part V-A) ──────────────────────────
+  INVALID_CURRENT_PASSWORD: 'AUTH.INVALID_CURRENT_PASSWORD',
   INVALID_RESET_TOKEN: 'AUTH.INVALID_RESET_TOKEN',
   RESET_TOKEN_EXPIRED: 'AUTH.RESET_TOKEN_EXPIRED',
   RESET_TOKEN_CONSUMED: 'AUTH.RESET_TOKEN_CONSUMED',
@@ -44,6 +46,7 @@ const STATUS_BY_CODE: Readonly<Record<AuthErrorCode, number>> = {
   [AuthErrorCode.INVALID_REFRESH_TOKEN]: 401,
   [AuthErrorCode.REFRESH_TOKEN_EXPIRED]: 401,
   [AuthErrorCode.REFRESH_TOKEN_REVOKED]: 401,
+  [AuthErrorCode.SESSION_NOT_FOUND]: 404,
   [AuthErrorCode.UNAUTHENTICATED]: 401,
   [AuthErrorCode.FORBIDDEN]: 403,
   // Verification errors are 400-class — the token simply doesn't match.
@@ -58,6 +61,9 @@ const STATUS_BY_CODE: Readonly<Record<AuthErrorCode, number>> = {
   [AuthErrorCode.EMAIL_NOT_VERIFIED]: 403,
   // Same status taxonomy for password reset — public endpoint,
   // token-mismatch is 400, consumption/expiry is 410.
+  // Invalid current password on change-password is 400 (not 401) so
+  // clients do not auto-logout on a mistyped current password.
+  [AuthErrorCode.INVALID_CURRENT_PASSWORD]: 400,
   [AuthErrorCode.INVALID_RESET_TOKEN]: 400,
   [AuthErrorCode.RESET_TOKEN_EXPIRED]: 410,
   [AuthErrorCode.RESET_TOKEN_CONSUMED]: 410,

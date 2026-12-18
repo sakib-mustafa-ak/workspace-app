@@ -22,6 +22,13 @@ import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { CurrentUser as User } from '../auth/interfaces/current-user.interface';
 import { WorkspaceAccess } from '../../common/decorators/workspace-access.decorator';
+import { WorkspaceRoleService } from '../../common/services/workspace-role.service';
+import { BoardsModule } from '../boards/boards.module';
+import { FocusTimerController } from './focus-timer.controller';
+import { FocusTimerService } from './focus-timer.service';
+import { NotionImportController } from './notion-import.controller';
+import { NotionImportService } from './notion-import.service';
+import { NotionProviderService } from './notion-provider.service';
 import { PluginProviderService } from './plugin-provider.service';
 import { PluginsService } from './plugins.service';
 import { GITHUB_REPOSITORY_PATTERN } from './plugin-catalog';
@@ -237,7 +244,20 @@ export class AccountPluginsController {
 }
 
 @Module({
-  controllers: [PluginsController, AccountPluginsController],
-  providers: [PluginsService, PluginProviderService],
+  imports: [BoardsModule],
+  controllers: [
+    PluginsController,
+    AccountPluginsController,
+    FocusTimerController,
+    NotionImportController,
+  ],
+  providers: [
+    PluginsService,
+    PluginProviderService,
+    FocusTimerService,
+    NotionProviderService,
+    NotionImportService,
+    WorkspaceRoleService,
+  ],
 })
 export class PluginsModule {}

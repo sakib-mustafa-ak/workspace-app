@@ -24,14 +24,15 @@ import { WorkspaceLogo } from "@/components/workspace-logo";
 import { useAuth } from "@/contexts/auth-context";
 import { useTheme } from "@/hooks/use-theme";
 import { notificationsApi } from "@/lib/notifications";
-import { WorkbenchSearch } from "@/components/workbench-search";
 
 export function WorkbenchTitleBar({
   section,
+  onSearch,
   onShortcuts,
   controls,
 }: {
   section: string;
+  onSearch?: () => void;
   onShortcuts: () => void;
   controls?: ReactNode;
 }) {
@@ -54,6 +55,21 @@ export function WorkbenchTitleBar({
         />
         <span className="truncate text-surface-300">{section}</span>
       </div>
+      {onSearch && (
+        <button
+          type="button"
+          onClick={onSearch}
+          aria-label="Open command palette"
+          title="Command palette (Ctrl/⌘ K)"
+          className="flex h-7 shrink-0 items-center gap-2 rounded-sm border border-surface-800 bg-surface-900/60 px-2 text-surface-300 hover:border-surface-700 hover:bg-surface-800 hover:text-surface-100"
+        >
+          <Search size={14} />
+          <span className="hidden md:inline">Search</span>
+          <kbd className="hidden rounded border border-surface-700 px-1 font-mono text-[10px] text-surface-500 md:inline">
+            Ctrl K
+          </kbd>
+        </button>
+      )}
       <button
         type="button"
         onClick={onShortcuts}
@@ -79,16 +95,17 @@ const activities = [
 export function WorkbenchActivityBar({
   expanded = false,
   onExplorer,
+  onSearch,
   explorerOpen = false,
 }: {
   expanded?: boolean;
   onExplorer?: () => void;
+  onSearch?: () => void;
   explorerOpen?: boolean;
 }) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [searchOpen, setSearchOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const ThemeIcon =
     theme === "light" ? Sun : theme === "system" ? Monitor : Moon;
@@ -135,8 +152,8 @@ export function WorkbenchActivityBar({
         <button
           type="button"
           aria-label="Search boards and tasks"
-          title="Search boards and tasks"
-          onClick={() => setSearchOpen(true)}
+          title="Command palette (Ctrl/⌘ K)"
+          onClick={() => onSearch?.()}
           className="workbench-activity-item flex h-12 shrink-0 items-center justify-center gap-3 text-surface-500 hover:bg-surface-800/30 hover:text-surface-200"
         >
           <Search size={22} strokeWidth={1.5} />
@@ -216,7 +233,6 @@ export function WorkbenchActivityBar({
           </button>
         </div>
       </nav>
-      {searchOpen && <WorkbenchSearch onClose={() => setSearchOpen(false)} />}
     </>
   );
 }

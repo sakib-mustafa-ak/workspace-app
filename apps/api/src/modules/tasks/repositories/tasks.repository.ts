@@ -3,10 +3,13 @@ import { boardVisibleTo } from '../../../common/board-access/board-visibility';
 
 import {
   and,
+  asc,
   DATABASE,
   desc,
   eq,
   inArray,
+  isNull,
+  ne,
   sql,
   type BoardColumnRow,
   type BoardRow,
@@ -17,6 +20,8 @@ import {
   boardColumns,
   boards,
   tasks,
+  workspaceMembers,
+  workspaces,
 } from '@repo/database';
 
 @Injectable()
@@ -81,35 +86,150 @@ export class TasksRepository {
     return updated;
   }
 
+  public async searchAccessible(opts: {
+    userId: string;
+    query: string;
+    limit?: number;
+    offset?: number;
+    workspaceIds?: string[];
+  }): Promise<{
+    items: Array<{
+      id: string;
+      title: string;
+      boardId: string;
+      boardName: string;
+      workspaceId: string;
+      workspaceName: string;
+      status: TaskRow['status'];
+    }>;
+    total: number;
+  }> {
+    const cleanQuery = opts.query.trim();
+    if (!cleanQuery) return { items: [], total: 0 };
+    if (opts.workspaceIds && opts.workspaceIds.length === 0) {
+      return { items: [], total: 0 };
+    }
+    const limit = opts.limit ?? 10;
+    const offset = opts.offset ?? 0;
+    const where = this.buildSearchWhere(
+      cleanQuery,
+      opts.userId,
+      opts.workspaceIds,
+    );
+
+    const [items, countRows] = await Promise.all([
+      this.db
+        .select({
+          id: tasks.id,
+          title: tasks.title,
+          boardId: tasks.boardId,
+          boardName: boards.name,
+          workspaceId: tasks.workspaceId,
+          workspaceName: workspaces.name,
+          status: tasks.status,
+        })
+        .from(tasks)
+        .innerJoin(
+          boards,
+          and(
+            eq(tasks.boardId, boards.id),
+            eq(boards.workspaceId, tasks.workspaceId),
+          ),
+        )
+        .innerJoin(workspaces, eq(boards.workspaceId, workspaces.id))
+        .innerJoin(
+          workspaceMembers,
+          eq(workspaceMembers.workspaceId, workspaces.id),
+        )
+        .where(where)
+        .orderBy(
+          sql`${this.buildSearchRank(cleanQuery)} DESC`,
+          desc(tasks.updatedAt),
+          asc(tasks.title),
+          asc(tasks.id),
+        )
+        .limit(limit)
+        .offset(offset),
+      this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(tasks)
+        .innerJoin(
+          boards,
+          and(
+            eq(tasks.boardId, boards.id),
+            eq(boards.workspaceId, tasks.workspaceId),
+          ),
+        )
+        .innerJoin(workspaces, eq(boards.workspaceId, workspaces.id))
+        .innerJoin(
+          workspaceMembers,
+          eq(workspaceMembers.workspaceId, workspaces.id),
+        )
+        .where(where),
+    ]);
+
+    return { items, total: countRows[0]?.count ?? 0 };
+  }
+
   public async searchByQuery(
     workspaceIds: string[],
     query: string,
     limit = 20,
-    userId?: string,
+    userId: string,
   ): Promise<
     Array<{ id: string; boardId: string; workspaceId: string; title: string }>
   > {
-    if (workspaceIds.length === 0) return [];
-    const rank = sql`ts_rank(${tasks.searchVector}, websearch_to_tsquery(${query}))`;
-    const rows = await this.db
-      .select({
-        id: tasks.id,
-        boardId: tasks.boardId,
-        workspaceId: tasks.workspaceId,
-        title: tasks.title,
-      })
-      .from(tasks)
-      .where(
-        and(
-          inArray(tasks.workspaceId, workspaceIds),
-          userId ? boardVisibleTo(userId, tasks.boardId) : undefined,
-          sql`${tasks.deletedAt} IS NULL`,
-          sql`${tasks.searchVector} @@ websearch_to_tsquery(${query})`,
-        ),
-      )
-      .orderBy(sql`${rank} desc`)
-      .limit(limit);
-    return rows;
+    if (workspaceIds.length === 0 || !userId) return [];
+    const cleanQuery = query.trim();
+    if (!cleanQuery) return [];
+    const { items } = await this.searchAccessible({
+      userId,
+      query: cleanQuery,
+      limit,
+      offset: 0,
+      workspaceIds,
+    });
+    return items.map(({ id, boardId, workspaceId, title }) => ({
+      id,
+      boardId,
+      workspaceId,
+      title,
+    }));
+  }
+
+  private buildSearchWhere(
+    cleanQuery: string,
+    userId?: string,
+    workspaceIds?: string[],
+  ) {
+    const escaped = cleanQuery.replace(/[\\%_]/g, '\\$&');
+    const containsPattern = `%${escaped}%`;
+    const conditions = [
+      isNull(tasks.deletedAt),
+      isNull(boards.deletedAt),
+      isNull(workspaces.deletedAt),
+      ne(workspaces.status, 'DELETED'),
+      sql`(${tasks.searchVector} @@ websearch_to_tsquery('english', ${cleanQuery}) OR ${tasks.title} ILIKE ${containsPattern} ESCAPE '\\' OR COALESCE(${tasks.description}, '') ILIKE ${containsPattern} ESCAPE '\\')`,
+    ];
+    if (workspaceIds) {
+      conditions.push(inArray(tasks.workspaceId, workspaceIds));
+    }
+    if (userId) {
+      conditions.push(
+        eq(workspaceMembers.userId, userId),
+        eq(workspaceMembers.status, 'ACTIVE'),
+        isNull(workspaceMembers.deletedAt),
+        boardVisibleTo(userId, boards.id),
+      );
+    }
+    return and(...conditions);
+  }
+
+  private buildSearchRank(cleanQuery: string) {
+    const escaped = cleanQuery.replace(/[\\%_]/g, '\\$&');
+    const containsPattern = `%${escaped}%`;
+    const prefixPattern = `${escaped}%`;
+    return sql`(${sql.raw('CASE')} WHEN lower(${tasks.title}) = lower(${cleanQuery}) THEN 100 WHEN ${tasks.title} ILIKE ${prefixPattern} ESCAPE '\\' THEN 50 WHEN ${tasks.title} ILIKE ${containsPattern} ESCAPE '\\' THEN 20 ELSE 0 END + COALESCE(ts_rank(${tasks.searchVector}, websearch_to_tsquery('english', ${cleanQuery})), 0) * 10)`;
   }
 
   public async softDelete(id: string): Promise<void> {

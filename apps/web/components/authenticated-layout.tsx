@@ -13,6 +13,7 @@ import {
 import { WorkbenchExplorer } from "@/components/workbench-explorer";
 import { WorkbenchLayoutControls } from "@/components/workbench-layout-controls";
 import { WorkbenchResizeHandle } from "@/components/workbench-resize-handle";
+import { WorkbenchSearch } from "@/components/workbench-search";
 import { WorkbenchTabs } from "@/components/workbench-tabs";
 import {
   WorkbenchNotifications,
@@ -39,6 +40,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
   const [desktop, setDesktop] = useState(false);
   const [viewportWidth, setViewportWidth] = useState(1024);
   const [mobileExplorer, setMobileExplorer] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [labels, setLabels] = useState<Record<string, string>>({});
   const section =
     pathname === "/onboarding"
@@ -124,6 +126,9 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
       } else if (key === "j" && !event.altKey) {
         event.preventDefault();
         setLayout((previous) => ({ ...previous, panel: !previous.panel }));
+      } else if (key === "k" && !event.altKey) {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
       }
     }
     document.addEventListener("keydown", resizeShortcut);
@@ -211,6 +216,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
     >
       <WorkbenchTitleBar
         section={label}
+        onSearch={() => setSearchOpen(true)}
         onShortcuts={() => setShowCheatSheet(true)}
         controls={
           <WorkbenchLayoutControls
@@ -225,6 +231,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
         <WorkbenchActivityBar
           expanded={pathname === "/dashboard"}
           onExplorer={toggleExplorer}
+          onSearch={() => setSearchOpen(true)}
           explorerOpen={desktop ? layout.explorer : mobileExplorer}
         />
         {layout.sidebarPosition === "left" && explorer}
@@ -358,6 +365,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
                 </div>
               ))}
               {[
+                ["Command palette", "Ctrl/⌘ K"],
                 ["Explorer", "Ctrl/⌘ B"],
                 ["Bottom panel", "Ctrl/⌘ J"],
                 ["Secondary sidebar", "Ctrl/⌘ Alt B"],
@@ -371,6 +379,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       )}
+      {searchOpen && <WorkbenchSearch onClose={() => setSearchOpen(false)} />}
     </div>
   );
 }

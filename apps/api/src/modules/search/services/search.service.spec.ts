@@ -1,84 +1,141 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { SearchService } from './search.service';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { BoardsRepository } from '../../boards/repositories/boards.repository';
 import { TasksRepository } from '../../tasks/repositories/tasks.repository';
-import { WorkspaceMembersRepository } from '../../workspaces/repositories/workspace-members.repository';
-import { type WorkspaceMemberRow } from '@repo/database';
-
-const makeMember = (
-  overrides: Partial<WorkspaceMemberRow> = {},
-): WorkspaceMemberRow => ({
-  id: 'm-1',
-  workspaceId: 'ws-1',
-  userId: 'user-1',
-  role: 'VIEWER',
-  status: 'ACTIVE',
-  joinedAt: new Date('2026-01-01T00:00:00.000Z'),
-  invitationId: null,
-  createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-  deletedAt: null,
-  ...overrides,
-});
+import { MAX_SEARCH_OFFSET, SearchQueryDto } from '../dto/search-query.dto';
+import { SearchWorkspacesRepository } from '../repositories/search-workspaces.repository';
+import { SearchService } from './search.service';
 
 describe('SearchService', () => {
   let service: SearchService;
+  let workspacesRepo: jest.Mocked<SearchWorkspacesRepository>;
   let boardsRepo: jest.Mocked<BoardsRepository>;
   let tasksRepo: jest.Mocked<TasksRepository>;
-  let membersRepo: jest.Mocked<WorkspaceMembersRepository>;
 
   beforeEach(async () => {
+    workspacesRepo = {
+      searchAccessible: jest.fn(),
+    } as unknown as jest.Mocked<SearchWorkspacesRepository>;
     boardsRepo = {
-      searchByQuery: jest.fn(),
+      searchAccessible: jest.fn(),
     } as unknown as jest.Mocked<BoardsRepository>;
     tasksRepo = {
-      searchByQuery: jest.fn(),
+      searchAccessible: jest.fn(),
     } as unknown as jest.Mocked<TasksRepository>;
-    membersRepo = {
-      listByUser: jest.fn(),
-    } as unknown as jest.Mocked<WorkspaceMembersRepository>;
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SearchService,
+        { provide: SearchWorkspacesRepository, useValue: workspacesRepo },
         { provide: BoardsRepository, useValue: boardsRepo },
         { provide: TasksRepository, useValue: tasksRepo },
-        { provide: WorkspaceMembersRepository, useValue: membersRepo },
       ],
     }).compile();
 
     service = module.get<SearchService>(SearchService);
   });
 
-  it('returns empty results for an empty query', async () => {
-    const res = await service.searchGlobal('user-1', '');
-    expect(res.boards).toHaveLength(0);
-    expect(res.tasks).toHaveLength(0);
+  it('returns quick-jump workspaces and boards for an empty query without searching tasks', async () => {
+    workspacesRepo.searchAccessible.mockResolvedValue({
+      items: [{ id: 'ws-1', name: 'Core Platform', slug: 'core-platform' }],
+      total: 1,
+    });
+    boardsRepo.searchAccessible.mockResolvedValue({
+      items: [
+        {
+          id: 'b-1',
+          name: 'Roadmap',
+          workspaceId: 'ws-1',
+          workspaceName: 'Core Platform',
+          status: 'ACTIVE',
+        },
+      ],
+      total: 1,
+    });
+
+    const res = await service.searchGlobal('user-1', '   ');
+    expect(res).toEqual({
+      query: '',
+      workspaces: [
+        {
+          id: 'ws-1',
+          title: 'Core Platform',
+          slug: 'core-platform',
+          type: 'workspace',
+        },
+      ],
+      boards: [
+        {
+          id: 'b-1',
+          title: 'Roadmap',
+          workspaceId: 'ws-1',
+          workspaceName: 'Core Platform',
+          status: 'ACTIVE',
+          type: 'board',
+        },
+      ],
+      tasks: [],
+      counts: { workspaces: 1, boards: 1, tasks: 0, total: 2 },
+      hasMore: false,
+      limit: 10,
+      offset: 0,
+      maxOffset: MAX_SEARCH_OFFSET,
+    });
+    expect(tasksRepo.searchAccessible).not.toHaveBeenCalled();
   });
 
-  it('returns mapped boards and tasks scoped to the user workspaces', async () => {
-    membersRepo.listByUser.mockResolvedValue([
-      makeMember({ id: 'm-1', workspaceId: 'ws-1', userId: 'user-1' }),
-    ]);
-    boardsRepo.searchByQuery.mockResolvedValue([
-      { id: 'b-1', name: 'Frontend Architecture', workspaceId: 'ws-1' },
-    ]);
-    tasksRepo.searchByQuery.mockResolvedValue([
+  it('returns mapped workspaces, boards, and tasks with safe context and counts', async () => {
+    workspacesRepo.searchAccessible.mockResolvedValue({
+      items: [{ id: 'ws-1', name: 'Frontend Team', slug: 'frontend-team' }],
+      total: 1,
+    });
+    boardsRepo.searchAccessible.mockResolvedValue({
+      items: [
+        {
+          id: 'b-1',
+          name: 'Frontend Architecture',
+          workspaceId: 'ws-1',
+          workspaceName: 'Frontend Team',
+          status: 'ACTIVE',
+        },
+      ],
+      total: 3,
+    });
+    tasksRepo.searchAccessible.mockResolvedValue({
+      items: [
+        {
+          id: 't-1',
+          title: 'Fix login redirect',
+          boardId: 'b-1',
+          boardName: 'Frontend Architecture',
+          workspaceId: 'ws-1',
+          workspaceName: 'Frontend Team',
+          status: 'IN_PROGRESS',
+        },
+      ],
+      total: 1,
+    });
+
+    const res = await service.searchGlobal('user-1', 'login', {
+      limit: 5,
+      offset: 0,
+    });
+    expect(res.query).toBe('login');
+    expect(res.workspaces).toEqual([
       {
-        id: 't-1',
-        boardId: 'b-1',
-        workspaceId: 'ws-1',
-        title: 'Fix login redirect',
+        id: 'ws-1',
+        title: 'Frontend Team',
+        slug: 'frontend-team',
+        type: 'workspace',
       },
     ]);
-
-    const res = await service.searchGlobal('user-1', 'login');
-    expect(res.query).toBe('login');
     expect(res.boards).toEqual([
       {
         id: 'b-1',
         title: 'Frontend Architecture',
         workspaceId: 'ws-1',
+        workspaceName: 'Frontend Team',
+        status: 'ACTIVE',
         type: 'board',
       },
     ]);
@@ -87,29 +144,126 @@ describe('SearchService', () => {
         id: 't-1',
         title: 'Fix login redirect',
         boardId: 'b-1',
+        boardName: 'Frontend Architecture',
         workspaceId: 'ws-1',
+        workspaceName: 'Frontend Team',
+        status: 'IN_PROGRESS',
         type: 'task',
       },
     ]);
-    expect(boardsRepo.searchByQuery).toHaveBeenCalledWith(
-      ['ws-1'],
-      'login',
-      20,
-      'user-1',
-    );
-    expect(tasksRepo.searchByQuery).toHaveBeenCalledWith(
-      ['ws-1'],
-      'login',
-      20,
-      'user-1',
-    );
+    expect(res.counts).toEqual({
+      workspaces: 1,
+      boards: 3,
+      tasks: 1,
+      total: 5,
+    });
+    expect(res.hasMore).toBe(true);
+    expect(res.limit).toBe(5);
+    expect(res.offset).toBe(0);
+    expect(workspacesRepo.searchAccessible).toHaveBeenCalledWith({
+      userId: 'user-1',
+      query: 'login',
+      limit: 5,
+      offset: 0,
+    });
+    expect(boardsRepo.searchAccessible).toHaveBeenCalledWith({
+      userId: 'user-1',
+      query: 'login',
+      limit: 5,
+      offset: 0,
+    });
+    expect(tasksRepo.searchAccessible).toHaveBeenCalledWith({
+      userId: 'user-1',
+      query: 'login',
+      limit: 5,
+      offset: 0,
+    });
   });
 
-  it('returns empty results when the user has no workspaces', async () => {
-    membersRepo.listByUser.mockResolvedValue([]);
+  it('filters queried repositories by types and computes hasMore accurately', async () => {
+    tasksRepo.searchAccessible.mockResolvedValue({
+      items: [
+        {
+          id: 't-2',
+          title: 'Deploy API',
+          boardId: 'b-1',
+          boardName: 'Release',
+          workspaceId: 'ws-1',
+          workspaceName: 'Ops',
+          status: 'TODO',
+        },
+      ],
+      total: 2,
+    });
+
+    const res = await service.searchGlobal('user-1', 'deploy', {
+      limit: 1,
+      offset: 1,
+      types: ['tasks'],
+    });
+
+    expect(workspacesRepo.searchAccessible).not.toHaveBeenCalled();
+    expect(boardsRepo.searchAccessible).not.toHaveBeenCalled();
+    expect(res.counts).toEqual({
+      workspaces: 0,
+      boards: 0,
+      tasks: 2,
+      total: 2,
+    });
+    expect(res.hasMore).toBe(false);
+  });
+
+  it('returns empty arrays and zero counts when the user has no accessible resources', async () => {
+    workspacesRepo.searchAccessible.mockResolvedValue({ items: [], total: 0 });
+    boardsRepo.searchAccessible.mockResolvedValue({ items: [], total: 0 });
+    tasksRepo.searchAccessible.mockResolvedValue({ items: [], total: 0 });
+
     const res = await service.searchGlobal('user-1', 'anything');
+    expect(res.workspaces).toHaveLength(0);
     expect(res.boards).toHaveLength(0);
     expect(res.tasks).toHaveLength(0);
-    expect(boardsRepo.searchByQuery).not.toHaveBeenCalled();
+    expect(res.counts).toEqual({
+      workspaces: 0,
+      boards: 0,
+      tasks: 0,
+      total: 0,
+    });
+    expect(res.hasMore).toBe(false);
+  });
+
+  it('clamps excessive offset to MAX_SEARCH_OFFSET and rejects invalid offsets in DTO', async () => {
+    workspacesRepo.searchAccessible.mockResolvedValue({ items: [], total: 0 });
+    boardsRepo.searchAccessible.mockResolvedValue({ items: [], total: 0 });
+    tasksRepo.searchAccessible.mockResolvedValue({ items: [], total: 0 });
+
+    const res = await service.searchGlobal('user-1', 'alpha', {
+      offset: 99999,
+      limit: 10,
+    });
+    expect(res.offset).toBe(MAX_SEARCH_OFFSET);
+    expect(workspacesRepo.searchAccessible).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: MAX_SEARCH_OFFSET }),
+    );
+
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: false },
+    });
+    const metadata = { type: 'query' as const, metatype: SearchQueryDto };
+    await expect(
+      pipe.transform({ offset: String(MAX_SEARCH_OFFSET + 1) }, metadata),
+    ).rejects.toThrow(BadRequestException);
+    await expect(pipe.transform({ offset: '10abc' }, metadata)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    const atCap = await service.searchGlobal('user-1', 'alpha', {
+      offset: MAX_SEARCH_OFFSET,
+      limit: 10,
+    });
+    expect(atCap.maxOffset).toBe(MAX_SEARCH_OFFSET);
+    expect(atCap.hasMore).toBe(false);
   });
 });

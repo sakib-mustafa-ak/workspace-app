@@ -3,12 +3,14 @@ import { boardVisibleTo } from '../../../common/board-access/board-visibility';
 
 import {
   and,
+  asc,
   DATABASE,
   desc,
   eq,
   inArray,
   isNull,
   or,
+  sql,
   type Db,
   type TaskRow,
   type WorkspaceRole,
@@ -273,7 +275,7 @@ export class TasksService {
 
   public async listByUser(
     userId: string,
-    opts?: { limit?: number; includeDone?: boolean },
+    opts?: { limit?: number; includeDone?: boolean; assignedToMe?: boolean },
   ): Promise<(TaskRow & { boardName: string; workspaceName: string })[]> {
     const memberships = await this.db
       .select({ workspaceId: workspaceMembers.workspaceId })
@@ -289,6 +291,18 @@ export class TasksService {
 
     const workspaceIds = memberships.map((m) => m.workspaceId);
 
+    const whereConditions = [
+      inArray(tasks.workspaceId, workspaceIds),
+      boardVisibleTo(userId, tasks.boardId),
+      or(eq(tasks.status, 'TODO'), eq(tasks.status, 'IN_PROGRESS')),
+      isNull(tasks.deletedAt),
+    ];
+    if (opts?.assignedToMe) {
+      whereConditions.push(eq(tasks.assigneeId, userId));
+    }
+
+    const limit = Math.min(1000, Math.max(1, Math.trunc(opts?.limit ?? 100)));
+
     const rows = await this.db
       .select({
         task: tasks,
@@ -296,16 +310,13 @@ export class TasksService {
       })
       .from(tasks)
       .innerJoin(boards, eq(tasks.boardId, boards.id))
-      .where(
-        and(
-          inArray(tasks.workspaceId, workspaceIds),
-          boardVisibleTo(userId, tasks.boardId),
-          or(eq(tasks.status, 'TODO'), eq(tasks.status, 'IN_PROGRESS')),
-          isNull(tasks.deletedAt),
-        ),
+      .where(and(...whereConditions))
+      .orderBy(
+        sql`${tasks.dueDate} ASC NULLS LAST`,
+        desc(tasks.createdAt),
+        asc(tasks.id),
       )
-      .orderBy(tasks.dueDate ? desc(tasks.dueDate) : desc(tasks.createdAt))
-      .limit(opts?.limit ?? 100);
+      .limit(limit);
 
     return rows.map((r) => ({
       ...r.task,

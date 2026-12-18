@@ -42,8 +42,13 @@ export type UpdateTaskData = {
 export const tasksApi = {
   listByBoard: (workspaceId: string, boardId: string) =>
     api.get<Task[]>(`/workspaces/${workspaceId}/boards/${boardId}/tasks`),
-  listByUser: (limit?: number) =>
-    api.get<Task[]>(`/tasks${limit ? `?limit=${limit}` : ''}`),
+  listByUser: (limit?: number, opts?: { assignedToMe?: boolean }) => {
+    const params = new URLSearchParams();
+    if (limit) params.set('limit', String(limit));
+    if (opts?.assignedToMe) params.set('assignedToMe', 'true');
+    const query = params.toString();
+    return api.get<Task[]>(`/tasks${query ? `?${query}` : ''}`);
+  },
   create: (workspaceId: string, boardId: string, columnId: string, data: CreateTaskData) =>
     api.post<Task>(`/workspaces/${workspaceId}/boards/${boardId}/tasks/columns/${columnId}`, data),
   update: (workspaceId: string, boardId: string, taskId: string, data: UpdateTaskData) =>

@@ -27,6 +27,7 @@ import { TasksService } from '../services/tasks.service';
 import { CreateTaskDto } from '../dto/create-task.dto';
 import { UpdateTaskDto } from '../dto/update-task.dto';
 import { MoveTaskDto } from '../dto/move-task.dto';
+import { ListUserTasksQueryDto } from '../dto/list-user-tasks-query.dto';
 import { TaskResponseDto } from '../dto/task-response.dto';
 import { WorkspaceAccess } from '../../../common/decorators/workspace-access.decorator';
 
@@ -161,10 +162,11 @@ export class GlobalTasksController {
   })
   public async listByUser(
     @CurrentUser() user: CurrentUserModel,
-    @Query('limit') limit?: string,
+    @Query() query: ListUserTasksQueryDto,
   ): Promise<TaskResponseDto[]> {
     const list = await this.tasks.listByUser(user.id, {
-      limit: limit ? parseInt(limit, 10) : undefined,
+      limit: query.limit,
+      assignedToMe: query.assignedToMe === 'true' || query.assignedToMe === '1',
     });
     return list.map(toTaskResponse);
   }

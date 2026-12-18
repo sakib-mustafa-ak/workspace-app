@@ -497,4 +497,92 @@ describe('TasksService', () => {
       expect(events.publishTaskDeleted).toHaveBeenCalled();
     });
   });
+
+  describe('listByUser', () => {
+    it('returns empty list when user has no active memberships', async () => {
+      db.select = jest.fn().mockReturnValue({
+        from: jest.fn().mockReturnValue({
+          where: jest.fn().mockResolvedValue([]),
+        }),
+      });
+
+      const result = await service.listByUser('u1', { assignedToMe: true });
+      expect(result).toEqual([]);
+    });
+
+    it('adds an extra assigneeId predicate only when assignedToMe is true', async () => {
+      const whereCalls: unknown[] = [];
+      const setupQueries = () => {
+        db.select = jest
+          .fn()
+          .mockReturnValueOnce({
+            from: jest.fn().mockReturnValue({
+              where: jest.fn().mockResolvedValue([{ workspaceId: 'w1' }]),
+            }),
+          })
+          .mockReturnValueOnce({
+            from: jest.fn().mockReturnValue({
+              innerJoin: jest.fn().mockReturnValue({
+                where: jest.fn().mockImplementation((arg: unknown) => {
+                  whereCalls.push(arg);
+                  return {
+                    orderBy: jest.fn().mockReturnValue({
+                      limit: jest.fn().mockResolvedValue([
+                        {
+                          task: { ...mockTask, assigneeId: 'u1' },
+                          boardName: 'Board 1',
+                        },
+                      ]),
+                    }),
+                  };
+                }),
+              }),
+            }),
+          });
+      };
+
+      setupQueries();
+      await service.listByUser('u1', { limit: 20, assignedToMe: false });
+      setupQueries();
+      await service.listByUser('u1', { limit: 20, assignedToMe: true });
+
+      expect(whereCalls).toHaveLength(2);
+      const unfilteredChunks = JSON.stringify(whereCalls[0]).length;
+      const filteredChunks = JSON.stringify(whereCalls[1]).length;
+      expect(filteredChunks).toBeGreaterThan(unfilteredChunks);
+    });
+
+    it('clamps limit to 1..1000 and orders upcoming deadlines first', async () => {
+      const limitCalls: number[] = [];
+      const orderByCalls: unknown[][] = [];
+      db.select = jest
+        .fn()
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            where: jest.fn().mockResolvedValue([{ workspaceId: 'w1' }]),
+          }),
+        })
+        .mockReturnValueOnce({
+          from: jest.fn().mockReturnValue({
+            innerJoin: jest.fn().mockReturnValue({
+              where: jest.fn().mockReturnValue({
+                orderBy: jest.fn().mockImplementation((...args: unknown[]) => {
+                  orderByCalls.push(args);
+                  return {
+                    limit: jest.fn().mockImplementation((n: number) => {
+                      limitCalls.push(n);
+                      return Promise.resolve([]);
+                    }),
+                  };
+                }),
+              }),
+            }),
+          }),
+        });
+
+      await service.listByUser('u1', { limit: 5000, assignedToMe: true });
+      expect(limitCalls[0]).toBe(1000);
+      expect(JSON.stringify(orderByCalls[0])).toContain('ASC NULLS LAST');
+    });
+  });
 });

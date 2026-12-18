@@ -92,6 +92,8 @@ export const envSchema = z.object({
   PLUGIN_SLACK_CLIENT_SECRET: z.string().optional(),
   PLUGIN_GOOGLE_CLIENT_ID: z.string().optional(),
   PLUGIN_GOOGLE_CLIENT_SECRET: z.string().optional(),
+  PLUGIN_NOTION_CLIENT_ID: z.string().optional(),
+  PLUGIN_NOTION_CLIENT_SECRET: z.string().optional(),
 
   // Error tracking. When SENTRY_DSN is set, runtimes capture exceptions to
   // Sentry; when absent, error tracking is disabled and the app runs normally.

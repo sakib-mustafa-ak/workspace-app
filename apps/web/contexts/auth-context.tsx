@@ -21,6 +21,7 @@ import {
 } from '@/lib/auth';
 import { clearCredentials, sessionRevision } from '@/lib/session-credentials';
 import { AuthSession, resolvePostLoginRoute } from '@/lib/auth-session';
+import { dispatchFocusLogout, focusTimerApi } from '@/lib/focus-timer';
 import { workspacesApi } from '@/lib/workspaces';
 
 const session = new AuthSession({
@@ -91,13 +92,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoginRedirectPath(null);
       const res = await apiRegister(email, password, name);
       session.accept(res.user);
-      router.push('/auth/check-email');
+      const destination = await resolvePostLoginRoute(res.user, () =>
+        workspacesApi.list(),
+      );
+      router.push(destination);
     },
     [router],
   );
 
   const endLocalSession = useCallback(
     (redirectTo = '/auth/login') => {
+      dispatchFocusLogout();
       setLoginRedirectPath(redirectTo);
       session.clear();
       router.replace(redirectTo);
@@ -109,11 +114,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (signingOut) return;
     setSigningOut(true);
     setLoginRedirectPath('/auth/login');
-    const pending = apiLogout();
-    session.clear();
-    router.push('/auth/login');
-    await pending;
-    setSigningOut(false);
+    try {
+      if (typeof window !== 'undefined' && window.localStorage.getItem('accessToken')) {
+        const signal =
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(1500)
+            : undefined;
+        void focusTimerApi.pause({ signal }).catch(() => {});
+      }
+      dispatchFocusLogout();
+      const pending = apiLogout().catch(() => {});
+      session.clear();
+      router.push('/auth/login');
+      await pending;
+    } finally {
+      setSigningOut(false);
+    }
   }, [router, signingOut]);
 
   return (

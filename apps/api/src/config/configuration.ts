@@ -98,6 +98,10 @@ export function configuration() {
         clientId: env.PLUGIN_GOOGLE_CLIENT_ID,
         clientSecret: env.PLUGIN_GOOGLE_CLIENT_SECRET,
       },
+      notion: {
+        clientId: env.PLUGIN_NOTION_CLIENT_ID,
+        clientSecret: env.PLUGIN_NOTION_CLIENT_SECRET,
+      },
     },
 
     sentry: {

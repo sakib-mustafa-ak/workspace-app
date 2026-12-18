@@ -30,7 +30,7 @@ export default function PluginCallbackPage() {
         );
       if (
         !stored ||
-        !["github", "slack", "google-calendar"].includes(provider) ||
+        !["github", "slack", "google-calendar", "notion"].includes(provider) ||
         stored.scope !== "account" ||
         stored.state !== params.get("state") ||
         Date.now() - stored.createdAt > 10 * 60_000 ||
@@ -76,7 +76,9 @@ export default function PluginCallbackPage() {
             ? "GitHub"
             : provider === "slack"
               ? "Slack"
-              : "integration"}
+              : provider === "notion"
+                ? "Notion"
+                : "integration"}
       </h1>
       <p className="mt-3 text-sm leading-relaxed text-surface-400">
         Confirm to save the connection to your account for use across all your

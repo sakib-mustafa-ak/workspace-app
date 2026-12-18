@@ -7,7 +7,11 @@ import {
 } from '@nestjs/swagger';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { CurrentUser as CurrentUserModel } from '../../auth/interfaces/current-user.interface';
-import { SearchService } from '../services/search.service';
+import { SearchQueryDto } from '../dto/search-query.dto';
+import {
+  SearchService,
+  type SearchGlobalResponse,
+} from '../services/search.service';
 
 @ApiTags('Search')
 @ApiBearerAuth()
@@ -23,13 +27,34 @@ export class SearchController {
   })
   @ApiQuery({
     name: 'q',
-    required: true,
+    required: false,
     description: 'Search term query string',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    type: Number,
+    description: 'Max items per resource type (1..50, default 10)',
+  })
+  @ApiQuery({
+    name: 'offset',
+    required: false,
+    type: Number,
+    description: 'Pagination offset (>=0, default 0)',
+  })
+  @ApiQuery({
+    name: 'types',
+    required: false,
+    description: 'Comma-separated filter: workspaces,boards,tasks',
   })
   public async search(
     @CurrentUser() user: CurrentUserModel,
-    @Query('q') query: string,
-  ) {
-    return this.searchService.searchGlobal(user.id, query || '');
+    @Query() query: SearchQueryDto,
+  ): Promise<SearchGlobalResponse> {
+    return this.searchService.searchGlobal(user.id, query.q ?? '', {
+      limit: query.limit,
+      offset: query.offset,
+      types: query.types,
+    });
   }
 }

@@ -118,7 +118,7 @@ try {
   await http.get(base).set('x-test-user', outsider).expect(200);
   const catalog = await http.get(base).set('x-test-user', viewer).expect(200);
   assert.equal(catalog.body.canManage, true);
-  assert.equal(catalog.body.plugins.length, 6);
+  assert.equal(catalog.body.plugins.length, 8);
   assert.equal(catalog.body.plugins.find((plugin) => plugin.key === 'custom-extensions').comingSoon, true);
   await http.put(`${base}/custom-extensions`).set('x-test-user', owner).send({ enabled: true }).expect(400);
   await http.put(`${base}/task-voting`).set('x-test-user', viewer).send({ enabled: true }).expect(200);

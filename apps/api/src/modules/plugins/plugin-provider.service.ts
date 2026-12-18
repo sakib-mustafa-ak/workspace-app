@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   Inject,
   Injectable,
   ServiceUnavailableException,
@@ -60,12 +61,19 @@ export class PluginProviderService {
         ? 'https://github.com/login/oauth/authorize'
         : provider === 'slack'
           ? 'https://slack.com/oauth/v2/authorize'
-          : 'https://accounts.google.com/o/oauth2/v2/auth',
+          : provider === 'notion'
+            ? 'https://api.notion.com/v1/oauth/authorize'
+            : 'https://accounts.google.com/o/oauth2/v2/auth',
     );
     url.searchParams.set('client_id', this.settings(provider).clientId!);
     url.searchParams.set('redirect_uri', this.redirectUri(provider));
     url.searchParams.set('state', state);
     url.searchParams.set('response_type', 'code');
+    if (provider === 'notion') {
+      // Notion uses Developer Portal capabilities ("Read content") and user page selection rather than OAuth scopes.
+      url.searchParams.set('owner', 'user');
+      return url.href;
+    }
     url.searchParams.set(
       'scope',
       provider === 'slack'
@@ -153,12 +161,54 @@ export class PluginProviderService {
   }
 
   exchange(provider: Provider, code: string, verifier: string) {
+    if (provider === 'notion') {
+      return this.notionTokenExchange(code);
+    }
     return this.tokenRequest(provider, {
       grant_type: 'authorization_code',
       code,
       redirect_uri: this.redirectUri(provider),
       ...(provider !== 'slack' ? { code_verifier: verifier } : {}),
     });
+  }
+
+  private async notionTokenExchange(code: string): Promise<Tokens> {
+    if (!this.ready('notion'))
+      throw new ServiceUnavailableException(
+        'This integration needs server configuration.',
+      );
+    const settings = this.settings('notion');
+    const basic = Buffer.from(
+      `${settings.clientId!}:${settings.clientSecret!}`,
+    ).toString('base64');
+    const result = await this.json<TokenResponse>(
+      'https://api.notion.com/v1/oauth/token',
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: `Basic ${basic}`,
+          'Notion-Version': '2022-06-28',
+        },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: this.redirectUri('notion'),
+        }),
+      },
+    );
+    if (!result.access_token)
+      throw new BadGatewayException(
+        'The provider did not return an access token.',
+      );
+    return {
+      accessToken: result.access_token,
+      refreshToken: result.refresh_token,
+      expiresAt: result.expires_in
+        ? Date.now() + result.expires_in * 1000
+        : undefined,
+    };
   }
 
   async refresh(provider: Provider, tokens: Tokens) {
@@ -168,6 +218,43 @@ export class PluginProviderService {
       throw new ServiceUnavailableException(
         'This connection has expired. Reconnect your account.',
       );
+    if (provider === 'notion') {
+      if (!this.ready('notion'))
+        throw new ServiceUnavailableException(
+          'This integration needs server configuration.',
+        );
+      const settings = this.settings('notion');
+      const basic = Buffer.from(
+        `${settings.clientId!}:${settings.clientSecret!}`,
+      ).toString('base64');
+      const result = await this.json<TokenResponse>(
+        'https://api.notion.com/v1/oauth/token',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Authorization: `Basic ${basic}`,
+            'Notion-Version': '2022-06-28',
+          },
+          body: JSON.stringify({
+            grant_type: 'refresh_token',
+            refresh_token: tokens.refreshToken,
+          }),
+        },
+      );
+      if (!result.access_token)
+        throw new BadGatewayException(
+          'The provider did not return an access token.',
+        );
+      return {
+        accessToken: result.access_token,
+        refreshToken: result.refresh_token ?? tokens.refreshToken,
+        expiresAt: result.expires_in
+          ? Date.now() + result.expires_in * 1000
+          : undefined,
+      };
+    }
     const refreshed = await this.tokenRequest(provider, {
       grant_type: 'refresh_token',
       refresh_token: tokens.refreshToken,
@@ -179,6 +266,11 @@ export class PluginProviderService {
   }
 
   async data(provider: Provider, tokens: Tokens, repository?: string) {
+    if (provider === 'notion') {
+      throw new BadRequestException(
+        'Use Notion import endpoints for Notion data.',
+      );
+    }
     const headers = {
       Authorization: `Bearer ${tokens.accessToken}`,
       Accept: 'application/json',

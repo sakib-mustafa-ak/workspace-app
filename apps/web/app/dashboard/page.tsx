@@ -101,6 +101,7 @@ function CreateWorkspaceForm({
 }
 
 function TodoList() {
+  const { user } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [boards, setBoards] = useState<Record<string, Board>>({});
@@ -109,8 +110,11 @@ function TodoList() {
   useEffect(() => {
     const fetchTasks = async () => {
       try {
-        const allTasks = await tasksApi.listByUser(20);
-        const sortedTasks = allTasks.sort((a, b) => {
+        const allTasks = await tasksApi.listByUser(20, { assignedToMe: true });
+        const assignedTasks = user?.id
+          ? allTasks.filter((t) => t.assigneeId === user.id)
+          : allTasks;
+        const sortedTasks = assignedTasks.sort((a, b) => {
           if (a.dueDate && b.dueDate) return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
           if (a.dueDate) return -1;
           if (b.dueDate) return 1;
@@ -148,7 +152,7 @@ function TodoList() {
     };
 
     fetchTasks();
-  }, []);
+  }, [user?.id]);
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -171,7 +175,7 @@ function TodoList() {
         <h3 id="dashboard-tasks-title" className="text-sm font-semibold text-surface-200">Tasks</h3>
         {!loading && !error && <span className="text-xs text-surface-500">{tasks.length}</span>}
       </div>
-      <p className="mb-4 text-xs text-surface-500">Across your workspaces</p>
+      <p className="mb-4 text-xs text-surface-500">Assigned to you across your workspaces</p>
 
       {loading ? (
         <div className="flex items-center justify-center py-6">
@@ -180,7 +184,7 @@ function TodoList() {
       ) : error ? (
         <p role="alert" className="py-4 text-xs text-surface-400">Could not load tasks. Refresh to try again.</p>
       ) : tasks.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-surface-800 px-4 py-6"><p className="text-xs text-surface-400">Nothing to catch up on.</p><p className="mt-2 text-xs leading-relaxed text-surface-500">Open a board to plan your next task.</p></div>
+        <div className="rounded-lg border border-dashed border-surface-800 px-4 py-6"><p className="text-xs text-surface-400">No tasks assigned to you.</p><p className="mt-2 text-xs leading-relaxed text-surface-500">Tasks assigned to you on any board will show up here.</p></div>
       ) : (
         <div className="divide-y divide-surface-800">
           {tasks.slice(0, 8).map((task) => (

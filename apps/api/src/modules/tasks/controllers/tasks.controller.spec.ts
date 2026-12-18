@@ -1,8 +1,10 @@
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { TaskRow } from '@repo/database';
 
+import { ListUserTasksQueryDto } from '../dto/list-user-tasks-query.dto';
 import { TasksService } from '../services/tasks.service';
-import { TasksController } from './tasks.controller';
+import { GlobalTasksController, TasksController } from './tasks.controller';
 
 const mockTask: TaskRow = {
   searchVector: null,
@@ -147,5 +149,89 @@ describe('TasksController', () => {
       await controller.delete(currentUser as never, 't1');
       expect(tasksService.delete).toHaveBeenCalledWith('t1', 'u1');
     });
+  });
+});
+
+describe('GlobalTasksController', () => {
+  let controller: GlobalTasksController;
+  let tasksService: jest.Mocked<TasksService>;
+
+  beforeEach(async () => {
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [GlobalTasksController],
+      providers: [
+        {
+          provide: TasksService,
+          useValue: {
+            listByUser: jest.fn().mockResolvedValue([mockTask]),
+          },
+        },
+      ],
+    }).compile();
+
+    controller = module.get<GlobalTasksController>(GlobalTasksController);
+    tasksService = module.get(TasksService);
+  });
+
+  const currentUser = { id: 'u1', email: 'test@test.com' };
+
+  it('forwards assignedToMe=true when query is "true" or "1"', async () => {
+    await controller.listByUser(currentUser as never, {
+      limit: 20,
+      assignedToMe: 'true',
+    });
+    expect(tasksService.listByUser).toHaveBeenCalledWith('u1', {
+      limit: 20,
+      assignedToMe: true,
+    });
+
+    await controller.listByUser(currentUser as never, {
+      limit: 10,
+      assignedToMe: '1',
+    });
+    expect(tasksService.listByUser).toHaveBeenCalledWith('u1', {
+      limit: 10,
+      assignedToMe: true,
+    });
+  });
+
+  it('forwards assignedToMe=false when omitted', async () => {
+    await controller.listByUser(currentUser as never, { limit: 50 });
+    expect(tasksService.listByUser).toHaveBeenCalledWith('u1', {
+      limit: 50,
+      assignedToMe: false,
+    });
+  });
+
+  it('strictly validates limit (1..1000) and assignedToMe values via ValidationPipe', async () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: false },
+    });
+    const metadata = {
+      type: 'query' as const,
+      metatype: ListUserTasksQueryDto,
+    };
+
+    const calendarOk = (await pipe.transform(
+      { limit: '1000' },
+      metadata,
+    )) as ListUserTasksQueryDto;
+    expect(calendarOk.limit).toBe(1000);
+
+    for (const bad of [
+      { limit: '0' },
+      { limit: '-5' },
+      { limit: '1001' },
+      { limit: '20abc' },
+      { limit: '12.5' },
+      { assignedToMe: 'yes' },
+    ]) {
+      await expect(pipe.transform(bad, metadata)).rejects.toThrow(
+        BadRequestException,
+      );
+    }
   });
 });

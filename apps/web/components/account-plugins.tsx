@@ -7,13 +7,17 @@ import {
   CalendarDays,
   Clock3,
   ExternalLink,
+  FileText,
   GitBranch,
   Loader2,
   MessageSquare,
   Puzzle,
   RefreshCw,
   ThumbsUp,
+  Timer,
 } from "lucide-react";
+import { FocusTimerWidget } from "@/components/focus-timer-widget";
+import { NotionImportPanel } from "@/components/notion-import-panel";
 import {
   pluginsApi,
   type Plugin,
@@ -25,10 +29,12 @@ import { ConfirmModal } from "@/components/confirm-modal";
 
 const icons = {
   "time-tracking": Clock3,
+  "focus-timer": Timer,
   "task-voting": ThumbsUp,
   github: GitBranch,
   slack: MessageSquare,
   "google-calendar": CalendarDays,
+  notion: FileText,
   "custom-extensions": Puzzle,
 };
 const buttonClass =
@@ -448,17 +454,31 @@ export function AccountPlugins() {
                               ? "Disable"
                               : "Enable"}
                     </button>
-                    {plugin.enabled && plugin.ownedConnection && (
-                      <button
-                        onClick={() =>
-                          setOpen(open === plugin.key ? null : plugin.key)
-                        }
-                        aria-expanded={open === plugin.key}
-                        className={buttonClass}
-                      >
-                        {open === plugin.key ? "Close tools" : "Open tools"}
-                      </button>
-                    )}
+                    {plugin.enabled &&
+                      (plugin.key === "focus-timer" ||
+                        (plugin.category === "integration" &&
+                          plugin.connected &&
+                          plugin.ownedConnection)) && (
+                        <button
+                          onClick={() =>
+                            setOpen(open === plugin.key ? null : plugin.key)
+                          }
+                          aria-expanded={open === plugin.key}
+                          className={buttonClass}
+                        >
+                          {open === plugin.key
+                            ? plugin.key === "focus-timer"
+                              ? "Close focus timer"
+                              : plugin.key === "notion"
+                                ? "Close Notion import"
+                                : "Close tools"
+                            : plugin.key === "focus-timer"
+                              ? "Open focus timer"
+                              : plugin.key === "notion"
+                                ? "Open Notion import"
+                                : "Open tools"}
+                        </button>
+                      )}
                   </div>
                   {plugin.key === "time-tracking" && plugin.enabled && (
                     <p className="mt-3 text-xs text-surface-500">
@@ -466,11 +486,25 @@ export function AccountPlugins() {
                       in each workspace.
                     </p>
                   )}
+                  {open === "focus-timer" &&
+                    plugin.key === "focus-timer" &&
+                    plugin.enabled && (
+                      <div className="mt-4 border-t border-surface-800 pt-4">
+                        <FocusTimerWidget compact />
+                      </div>
+                    )}
                   {open === plugin.key &&
                     plugin.enabled &&
-                    plugin.ownedConnection && (
+                    plugin.category === "integration" &&
+                    plugin.connected &&
+                    plugin.ownedConnection &&
+                    (plugin.key === "notion" ? (
+                      <div className="mt-4 border-t border-surface-800 pt-4">
+                        <NotionImportPanel />
+                      </div>
+                    ) : (
                       <IntegrationTools plugin={plugin} />
-                    )}
+                    ))}
                 </article>
               );
             })}

@@ -17,10 +17,14 @@ import {
   isNull,
   lt,
   accountPluginOauthStates,
+  focusSessions,
+  inArray,
+  pluginSecurityAuditLogs,
   sql,
   tasks,
   taskTimeEntries,
   taskVotes,
+  users,
   workspaceMembers,
   accountPlugins,
   type Db,
@@ -28,6 +32,10 @@ import {
 } from '@repo/database';
 import { createHash, randomBytes } from 'node:crypto';
 import { BoardAccessService } from '../../common/board-access/board-access.service';
+import {
+  cancelActiveFocusSessionOnTx,
+  findActiveFocusSession,
+} from './focus-timer.lifecycle';
 import { PLUGIN_CATALOG, isProvider } from './plugin-catalog';
 import { decryptTokens, encryptTokens } from './plugin-crypto';
 import { PluginProviderService, type Tokens } from './plugin-provider.service';
@@ -88,12 +96,37 @@ export class PluginsService {
             : plugin.category !== 'custom',
           enabled: Boolean(entry?.enabled),
           connected: Boolean(entry?.connected),
-          ownedConnection: entry?.connectedBy === userId,
+          ownedConnection:
+            Boolean(entry?.connected) && entry?.connectedBy === userId,
         };
       }),
     };
   }
 
+  private async lockUserTimers(tx: DbExecutor, userId: string) {
+    await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('update');
+  }
+
+  private async auditSecurity(
+    tx: DbExecutor,
+    userId: string,
+    provider: string,
+    action: string,
+    workspaceId: string | null,
+    metadata: Record<string, unknown> = {},
+  ) {
+    await tx.insert(pluginSecurityAuditLogs).values({
+      userId,
+      provider,
+      action,
+      workspaceId,
+      metadata,
+    });
+  }
   private async lock(tx: DbExecutor, userId: string, key: string) {
     await tx
       .insert(accountPlugins)
@@ -122,7 +155,10 @@ export class PluginsService {
         'Use Connect to authorize this integration.',
       );
     await this.db.transaction(async (tx) => {
-      await this.lock(tx, userId, key);
+      if (key === 'time-tracking' || key === 'focus-timer') {
+        await this.lockUserTimers(tx, userId);
+      }
+      const existing = await this.lock(tx, userId, key);
       await tx
         .update(accountPlugins)
         .set({
@@ -143,16 +179,39 @@ export class PluginsService {
             eq(accountPluginOauthStates.provider, key),
           ),
         );
-      if (key === 'time-tracking' && !enabled)
-        await tx
-          .update(taskTimeEntries)
-          .set({ endedAt: sql`GREATEST(now(), ${taskTimeEntries.startedAt})` })
-          .where(
-            and(
-              eq(taskTimeEntries.userId, userId),
-              isNull(taskTimeEntries.endedAt),
-            ),
-          );
+      if (
+        isProvider(key) &&
+        !enabled &&
+        (existing.credentials || existing.enabled)
+      ) {
+        await this.auditSecurity(
+          tx,
+          userId,
+          key,
+          'plugin.oauth.disconnected',
+          workspaceId,
+        );
+      }
+      if ((key === 'time-tracking' || key === 'focus-timer') && !enabled) {
+        const now = new Date();
+        const activeFocus = await findActiveFocusSession(tx, userId);
+        if (activeFocus) {
+          await cancelActiveFocusSessionOnTx(tx, userId, activeFocus, now);
+        }
+        if (key === 'time-tracking') {
+          await tx
+            .update(taskTimeEntries)
+            .set({
+              endedAt: sql`GREATEST(now(), ${taskTimeEntries.startedAt})`,
+            })
+            .where(
+              and(
+                eq(taskTimeEntries.userId, userId),
+                isNull(taskTimeEntries.endedAt),
+              ),
+            );
+        }
+      }
     });
     return { enabled };
   }
@@ -256,6 +315,13 @@ export class PluginsService {
         .where(
           and(eq(accountPlugins.userId, userId), eq(accountPlugins.key, key)),
         );
+      await this.auditSecurity(
+        tx,
+        userId,
+        key,
+        'plugin.oauth.connected',
+        workspaceId,
+      );
       return { connected: true };
     });
     if ('error' in result) throw result.error;
@@ -270,6 +336,10 @@ export class PluginsService {
   ) {
     if (!isProvider(key))
       throw new BadRequestException('Choose a supported integration.');
+    if (key === 'notion')
+      throw new BadRequestException(
+        'Use Notion import endpoints for Notion data.',
+      );
     if (workspaceId) await this.member(workspaceId, userId);
     const result = await this.db.transaction(async (tx) => {
       const entry = await this.lock(tx, userId, key);
@@ -428,9 +498,24 @@ export class PluginsService {
     if (!['EDITOR', 'ADMIN', 'OWNER'].includes(entry.role))
       throw new ForbiddenException('An editor role is required to track time.');
     return this.db.transaction(async (tx) => {
+      await this.lockUserTimers(tx, userId);
       const plugin = await this.lock(tx, userId, 'time-tracking');
       if (!plugin.enabled)
         throw new ForbiddenException('Time tracking is disabled.');
+      const [activeFocus] = await tx
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(
+          and(
+            eq(focusSessions.userId, userId),
+            inArray(focusSessions.status, ['RUNNING', 'PAUSED']),
+          ),
+        )
+        .limit(1);
+      if (activeFocus)
+        throw new ConflictException(
+          'Stop your active focus session before starting a task timer.',
+        );
       const [running] = await tx
         .select()
         .from(taskTimeEntries)
@@ -452,18 +537,27 @@ export class PluginsService {
 
   async stopTimer(workspaceId: string | null, userId: string) {
     if (workspaceId) await this.member(workspaceId, userId);
-    await this.db
-      .update(taskTimeEntries)
-      .set({ endedAt: sql`GREATEST(now(), ${taskTimeEntries.startedAt})` })
-      .where(
-        and(
-          workspaceId
-            ? eq(taskTimeEntries.workspaceId, workspaceId)
-            : undefined,
-          eq(taskTimeEntries.userId, userId),
-          isNull(taskTimeEntries.endedAt),
-        ),
-      );
+    await this.db.transaction(async (tx) => {
+      await this.lockUserTimers(tx, userId);
+      const activeFocus = await findActiveFocusSession(tx, userId);
+      if (activeFocus) {
+        throw new ConflictException(
+          'Pause or stop your active focus session instead of stopping the manual task timer.',
+        );
+      }
+      await tx
+        .update(taskTimeEntries)
+        .set({ endedAt: sql`GREATEST(now(), ${taskTimeEntries.startedAt})` })
+        .where(
+          and(
+            workspaceId
+              ? eq(taskTimeEntries.workspaceId, workspaceId)
+              : undefined,
+            eq(taskTimeEntries.userId, userId),
+            isNull(taskTimeEntries.endedAt),
+          ),
+        );
+    });
     return { running: false };
   }
 

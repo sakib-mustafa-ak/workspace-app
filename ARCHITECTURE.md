@@ -47,6 +47,44 @@ Copy this block when proposing a new feature or module:
   - **Interface:** `APP_PUBLIC_BASE_URL`, `PLUGIN_TOKEN_ENCRYPTION_KEY`, `PLUGIN_GITHUB_CLIENT_ID`/`PLUGIN_GITHUB_CLIENT_SECRET`, `PLUGIN_SLACK_CLIENT_ID`/`PLUGIN_SLACK_CLIENT_SECRET`, `PLUGIN_GOOGLE_CLIENT_ID`/`PLUGIN_GOOGLE_CLIENT_SECRET`.
   - **Callbacks:** `<APP_PUBLIC_BASE_URL>/plugins/callback/github`, `/plugins/callback/slack`, `/plugins/callback/google-calendar`. Unavailable when server vars are missing.
 
+### Proposed Design: Faster Navigation, Focus Timer & Notion Import (Pending Approval)
+
+#### 1. Faster Navigation (Command Palette — extends `SearchModule` & `WorkbenchSearch`)
+- **Interface:** Extend `GET /api/v1/search?q=&limit=&offset=&types=` (backward-compatible: preserves `boards[]`, `tasks[]`; adds `workspaces[]`, `counts: { workspaces, boards, tasks, total }`, `hasMore`, and safe context fields `workspaceName`, `boardName`, `slug`, `status`). Empty `q` returns bounded accessible quick-jump workspaces/boards. Frontend upgrades `WorkbenchSearch` into a `Ctrl/⌘ K` command palette (also accessible via Title Bar, Activity Bar, and mobile trigger) with `ArrowDown`/`ArrowUp`/`Home`/`End`/`Enter`/`Escape`, `role="combobox"`/`listbox`/`aria-activedescendant`, grouped context, and loading/empty/error+retry states.
+- **Data Flow:** `WorkbenchTitleBar` / `WorkbenchActivityBar` / `Ctrl/⌘ K` -> `WorkbenchSearch` -> `GET /api/v1/search` (`JwtAuthGuard`) -> `SearchService` -> SQL-authorized queries across `workspaces`, `boards`, `tasks` -> ranked paginated response.
+- **Permissions & Security:** Server-side SQL `WHERE` filters enforce `workspace_members.status = 'ACTIVE'`, `workspace_members.deleted_at IS NULL`, `workspaces.deleted_at IS NULL`, `boards.deleted_at IS NULL`, and `boardVisibleTo(userId, boardId)` **before** text matching, ranking, pagination, counts, or previews. Supports safe escaped `ILIKE` prefix matching + `ts_rank`.
+- **Edge Cases:** Stale in-flight query cancellation, SQL wildcard escaping (`%`, `_`, `\`), zero accessible resources, revoked board access immediately excluded from counts/results, network error retry, and 375px mobile layout without overflow.
+
+#### 2. Focus Timer Plugin (`focus-timer`, account-wide add-on)
+- **Interface:** Plugin key `'focus-timer'` (`category: 'addon'`, available immediately). Endpoints under `/api/v1/plugins/focus/*` (throttled, verified user):
+  - `GET /api/v1/plugins/focus/current` -> active session (`serverNow`, `phase`, `status`, `phaseStartedAt`, `elapsedPhaseSeconds`, `workDurationSeconds`, `breakDurationSeconds`, `taskId`, `workspaceId`, `accessRevoked`, `preferences`) or `null` + saved preferences.
+  - `PUT /api/v1/plugins/focus/preferences` -> `{ workMinutes (5..120), breakMinutes (1..60) }`.
+  - `POST /api/v1/plugins/focus/start` -> `{ workspaceId, taskId, workMinutes?, breakMinutes? }`.
+  - `POST /api/v1/plugins/focus/pause`, `POST /api/v1/plugins/focus/resume`, `POST /api/v1/plugins/focus/next-phase`, `POST /api/v1/plugins/focus/stop`.
+- **Data Flow:** `FocusTimerWidget` -> `FocusTimerService` -> serialized `db.transaction` (`SELECT id FROM users WHERE id = $1 FOR UPDATE`) locking `account_plugins` -> `focus_sessions` + `task_time_entries` -> timestamp-based countdown (`Date.now() - phaseStartedAt`, never interval tick accumulation) synced across tabs via `BroadcastChannel` / `storage`.
+- **Permissions & Security:** Account-wide installation never grants workspace/board access. Starting/resuming requires active membership, `EDITOR+` role, `BoardAccessService.require(task.boardId, userId, workspaceId)`, and `focus-timer` enabled. Stopping works even after board/workspace access is revoked (without leaking task title/board details).
+- **Lifecycle & Edge Cases:**
+  - **Cross-feature timer atomicity:** Both manual `task_time_entries` (`PluginsService.startTimer`/`stopTimer`/`setEnabled`) and `FocusTimerService` serialize on the `users` row (`FOR UPDATE`) inside `db.transaction` so focus and manual timers cannot overlap or double-record time.
+  - **Browser close / reload:** Continues server-side via UTC timestamps; a `WORK` phase that exceeds `workDurationSeconds` caps `task_time_entries.endedAt` at `phaseStartedAt + remainingWorkSeconds`.
+  - **Logout:** Pauses any `RUNNING` focus session (closing its open `task_time_entries` row) and clears client timers/state.
+  - **Revoked board/workspace access:** Auto-stops/cancels any open `task_time_entries` + `focus_sessions` row on detection and returns `{ session: null, accessRevoked: true }` with zero task/board/workspace names leaked.
+  - **Disablement & Notifications:** Disabling `focus-timer` or `time-tracking` stops active focus sessions atomically; `Notification.requestPermission()` is optional and requested only on explicit user click.
+
+#### 3. Notion Import Plugin (`notion`, account-wide OAuth integration)
+- **Interface:** Plugin key `'notion'` (`category: 'integration'`, `setupKeys: ['PLUGIN_NOTION_CLIENT_ID', 'PLUGIN_NOTION_CLIENT_SECRET']`, callback `/plugins/callback/notion`). Shows `"Setup required"` until `APP_PUBLIC_BASE_URL`, `PLUGIN_TOKEN_ENCRYPTION_KEY`, `PLUGIN_NOTION_CLIENT_ID`, and `PLUGIN_NOTION_CLIENT_SECRET` are set on the API server.
+  - OAuth uses Notion's public integration flow (`https://api.notion.com/v1/oauth/authorize?client_id=...&response_type=code&owner=user&redirect_uri=...&state=...` — Notion **"Read content"** is a Developer Portal capability, not an OAuth `scope` parameter) and Basic-auth JSON token exchange at `POST https://api.notion.com/v1/oauth/token` (`Notion-Version: 2022-06-28`). Reuses `account_plugin_oauth_states` (SHA-256 single-use 10-min TTL bound to `userId` + `'notion'`) and AES-256-GCM credentials (`account:${userId}:notion`).
+  - `GET /api/v1/plugins/notion/sources?cursor=` — bounded authorized Notion page/database list (`<= 25` items/call).
+  - `POST /api/v1/plugins/notion/preview` — `{ sourceId, sourceType, workspaceId, boardId? }` -> preview of mapped columns/tasks/checklists, unsupported block summary, `truncated` flag, and duplicate detection.
+  - `POST /api/v1/plugins/notion/import` — `{ sourceId, sourceType, workspaceId, boardId?, idempotencyKey }` -> creates editable local board/columns/tasks/checklist items atomically (`@Throttle` limited).
+- **Data Flow:** `AccountPlugins` / `NotionImportPanel` -> `PluginsController` / `NotionImportController` -> `NotionProviderService` (strict host `api.notion.com`, `redirect: 'error'`, 15s timeout, bounded pagination/concurrency/retries) -> `NotionParser` (plain-text sanitization, zero script/HTML trust, zero external attachment fetching) -> `NotionImportService` (`db.transaction` + workspace lock + `notion_import_runs` idempotency guard + `audit_events` without secrets or private content).
+- **Permissions, Audit & Edge Cases:** Read-content-only capability; encrypted credentials never in client responses, URLs, logs, or errors; preview/import enforce active `EDITOR+` membership and `BoardAccessService.require` (re-checked inside commit transaction); workspace-scoped actions reuse `audit_events` (`workspace_id NOT NULL`), while account-level OAuth connect/disconnect/rejection events use `plugin_security_audit_logs` (because `audit_events.workspace_id` is `NOT NULL` and `admin_audit_log` is admin-only); concurrent/duplicate imports blocked via `notion_import_runs` unique index; oversized sources truncated at hard caps (5 pages, 100 items, 200 blocks/page, concurrency 2, 1 retry on 429/503) and unsupported blocks skipped without fetching attachment URLs.
+
+#### 4. Database Migration (`0012_focus_and_notion_plugins.sql` — verified next idx `12` after `0011_account_plugins`)
+- `ALTER TABLE account_plugins ADD COLUMN settings jsonb;` (non-secret plugin preferences).
+- `CREATE TABLE focus_sessions (...)` with duration/status/phase `CHECK` constraints and partial unique index `focus_sessions_one_active_per_user` on `(user_id) WHERE status IN ('RUNNING', 'PAUSED')`.
+- `CREATE TABLE notion_import_runs (...)` with status `CHECK` constraint and unique index on `(workspace_id, user_id, idempotency_key)`.
+- `CREATE TABLE plugin_security_audit_logs (...)` for account-level OAuth connect/disconnect/rejection audit events (storing zero credentials or private content).
+
 ## 3. Key Architecture Decision Records (ADRs)
 
 | ID | Decision | Rationale |
@@ -55,6 +93,7 @@ Copy this block when proposing a new feature or module:
 | **ADR-002** | **End-to-end TypeScript** with Next.js (`apps/web`) and NestJS (`apps/api`) | Maximizes type sharing, validation reuse, and contributor velocity. |
 | **ADR-003** | **PostgreSQL (Drizzle) + Redis (Socket.IO) + Cloudflare R2** | Separates relational persistence, ephemeral real-time fan-out, and object storage. |
 | **ADR-004** | **Design-first workflow** in `ARCHITECTURE.md` | Prevents rework and keeps agent-assisted diffs focused and reviewable. |
+| **ADR-005** | **Extend existing search, time-tracking, and OAuth plugin primitives** | Avoids competing systems; preserves board ACLs, AES-GCM token encryption, and timestamp-based timing. |
 
 ### ADR Template
 - **Status:** Proposed | Accepted | Superseded

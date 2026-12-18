@@ -11,6 +11,17 @@ export const PLUGIN_CATALOG = [
     ],
   },
   {
+    key: 'focus-timer',
+    name: 'Focus timer',
+    category: 'addon',
+    description:
+      'Run configurable work and break focus sessions linked to an accessible task without overlapping task timers.',
+    permissions: [
+      'Record work-phase time on accessible tasks',
+      'Save personal work/break duration preferences',
+    ],
+  },
+  {
     key: 'task-voting',
     name: 'Task voting',
     category: 'addon',
@@ -51,6 +62,18 @@ export const PLUGIN_CATALOG = [
     setupKeys: ['PLUGIN_GOOGLE_CLIENT_ID', 'PLUGIN_GOOGLE_CLIENT_SECRET'],
   },
   {
+    key: 'notion',
+    name: 'Notion',
+    category: 'integration',
+    description:
+      'Preview and import authorized Notion pages and databases into editable local boards, columns, and tasks.',
+    permissions: [
+      'Read authorized Notion pages and databases (Read content capability)',
+      'Create editable local boards and tasks on explicit import',
+    ],
+    setupKeys: ['PLUGIN_NOTION_CLIENT_ID', 'PLUGIN_NOTION_CLIENT_SECRET'],
+  },
+  {
     key: 'custom-extensions',
     name: 'Custom extensions',
     category: 'custom',
@@ -61,8 +84,8 @@ export const PLUGIN_CATALOG = [
   },
 ] as const;
 
-export type Provider = 'github' | 'slack' | 'google-calendar';
+export type Provider = 'github' | 'slack' | 'google-calendar' | 'notion';
 export const GITHUB_REPOSITORY_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/;
 export const isProvider = (key: string): key is Provider =>
-  ['github', 'slack', 'google-calendar'].includes(key);
+  ['github', 'slack', 'google-calendar', 'notion'].includes(key);

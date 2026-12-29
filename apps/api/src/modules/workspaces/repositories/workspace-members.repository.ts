@@ -5,6 +5,7 @@ import {
   DATABASE,
   eq,
   inArray,
+  isNull,
   ne,
   sql,
   type Db,
@@ -43,7 +44,30 @@ export class WorkspaceMembersRepository {
         and(
           eq(workspaceMembers.workspaceId, workspaceId),
           eq(workspaceMembers.userId, userId),
-          sql`${workspaceMembers.deletedAt} IS NULL`,
+          eq(workspaceMembers.status, 'ACTIVE'),
+          isNull(workspaceMembers.deletedAt),
+        ),
+      )
+      .limit(1);
+    return row;
+  }
+
+  /**
+   * Non-authorization lookup for member administration flows (role changes,
+   * removals) that must still target non-deleted PENDING/SUSPENDED rows.
+   */
+  public async findNonDeletedByWorkspaceAndUser(
+    workspaceId: string,
+    userId: string,
+  ): Promise<WorkspaceMemberRow | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, userId),
+          isNull(workspaceMembers.deletedAt),
         ),
       )
       .limit(1);

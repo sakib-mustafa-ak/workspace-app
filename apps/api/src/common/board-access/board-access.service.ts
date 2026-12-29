@@ -40,6 +40,7 @@ export class BoardAccessService {
           eq(workspaceMembers.workspaceId, boards.workspaceId),
           eq(workspaceMembers.userId, userId),
           eq(workspaceMembers.status, 'ACTIVE'),
+          isNull(workspaceMembers.deletedAt),
         ),
       )
       .where(and(eq(boards.id, boardId), isNull(boards.deletedAt)))
@@ -84,6 +85,7 @@ export class BoardAccessService {
             and(
               eq(workspaceMembers.workspaceId, workspaceId),
               eq(workspaceMembers.status, 'ACTIVE'),
+              isNull(workspaceMembers.deletedAt),
             ),
           );
         const active = new Set(members.map((member) => member.userId));

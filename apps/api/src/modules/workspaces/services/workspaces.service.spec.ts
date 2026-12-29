@@ -95,6 +95,7 @@ describe('WorkspacesService', () => {
           useValue: {
             add: jest.fn(),
             findByWorkspaceAndUser: jest.fn(),
+            findNonDeletedByWorkspaceAndUser: jest.fn(),
             findById: jest.fn(),
             listByWorkspace: jest.fn(),
             updateRole: jest.fn(),
@@ -344,9 +345,10 @@ describe('WorkspacesService', () => {
 
   describe('changeMemberRole', () => {
     it('changes role for non-owner member', async () => {
-      members.findByWorkspaceAndUser
-        .mockResolvedValueOnce(mockOwnership)
-        .mockResolvedValueOnce(mockMemberEntry);
+      members.findByWorkspaceAndUser.mockResolvedValueOnce(mockOwnership);
+      members.findNonDeletedByWorkspaceAndUser.mockResolvedValueOnce(
+        mockMemberEntry,
+      );
       policy.isAtLeast.mockReturnValue(true);
       members.updateRole.mockResolvedValue({
         ...mockMemberEntry,
@@ -358,10 +360,28 @@ describe('WorkspacesService', () => {
       expect(events.publishMemberRoleChanged).toHaveBeenCalled();
     });
 
+    it('allows admin to change role of a suspended non-deleted member', async () => {
+      members.findByWorkspaceAndUser.mockResolvedValueOnce(mockOwnership);
+      members.findNonDeletedByWorkspaceAndUser.mockResolvedValueOnce({
+        ...mockMemberEntry,
+        status: 'SUSPENDED',
+      });
+      policy.isAtLeast.mockReturnValue(true);
+      members.updateRole.mockResolvedValue({
+        ...mockMemberEntry,
+        status: 'SUSPENDED',
+        role: 'VIEWER',
+      });
+
+      const result = await service.changeMemberRole('w1', 'u1', 'u2', 'VIEWER');
+      expect(result.role).toBe('VIEWER');
+    });
+
     it('throws when target is OWNER', async () => {
-      members.findByWorkspaceAndUser
-        .mockResolvedValueOnce(mockOwnership)
-        .mockResolvedValueOnce(mockOwnership);
+      members.findByWorkspaceAndUser.mockResolvedValueOnce(mockOwnership);
+      members.findNonDeletedByWorkspaceAndUser.mockResolvedValueOnce(
+        mockOwnership,
+      );
       policy.isAtLeast.mockReturnValue(true);
 
       await expect(
@@ -372,9 +392,10 @@ describe('WorkspacesService', () => {
 
   describe('removeMember', () => {
     it('removes non-owner member', async () => {
-      members.findByWorkspaceAndUser
-        .mockResolvedValueOnce(mockOwnership)
-        .mockResolvedValueOnce(mockMemberEntry);
+      members.findByWorkspaceAndUser.mockResolvedValueOnce(mockOwnership);
+      members.findNonDeletedByWorkspaceAndUser.mockResolvedValueOnce(
+        mockMemberEntry,
+      );
       policy.isAtLeast.mockReturnValue(true);
 
       await service.removeMember('w1', 'u1', 'u2');
@@ -383,9 +404,10 @@ describe('WorkspacesService', () => {
     });
 
     it('throws when target is OWNER', async () => {
-      members.findByWorkspaceAndUser
-        .mockResolvedValueOnce(mockOwnership)
-        .mockResolvedValueOnce(mockOwnership);
+      members.findByWorkspaceAndUser.mockResolvedValueOnce(mockOwnership);
+      members.findNonDeletedByWorkspaceAndUser.mockResolvedValueOnce(
+        mockOwnership,
+      );
       policy.isAtLeast.mockReturnValue(true);
 
       await expect(service.removeMember('w1', 'u1', 'u1')).rejects.toThrow(

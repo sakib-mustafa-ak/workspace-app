@@ -296,7 +296,7 @@ export class WorkspacesService {
   ): Promise<WorkspaceMemberRow> {
     await this.requireRole(workspaceId, actorId, 'ADMIN');
 
-    const membership = await this.members.findByWorkspaceAndUser(
+    const membership = await this.members.findNonDeletedByWorkspaceAndUser(
       workspaceId,
       targetUserId,
     );
@@ -335,7 +335,7 @@ export class WorkspacesService {
   ): Promise<void> {
     await this.requireRole(workspaceId, actorId, 'ADMIN');
 
-    const membership = await this.members.findByWorkspaceAndUser(
+    const membership = await this.members.findNonDeletedByWorkspaceAndUser(
       workspaceId,
       targetUserId,
     );

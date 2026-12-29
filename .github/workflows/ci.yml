@@ -64,6 +64,7 @@ jobs:
       - name: API build and integration checks
         run: |
           pnpm --filter api build
+          pnpm --filter api test:membership-auth
           pnpm --filter api test:events
           pnpm --filter api test:plugins
           pnpm --filter api test:workspace-home

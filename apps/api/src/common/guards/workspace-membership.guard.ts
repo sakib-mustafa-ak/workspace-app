@@ -12,6 +12,7 @@ import {
   and,
   DATABASE,
   eq,
+  isNull,
   WORKSPACE_ROLE_RANK,
   workspaceMembers,
   type Db,
@@ -79,6 +80,7 @@ export class WorkspaceMembershipGuard implements CanActivate {
           eq(workspaceMembers.workspaceId, workspaceId),
           eq(workspaceMembers.userId, request.user.id),
           eq(workspaceMembers.status, 'ACTIVE'),
+          isNull(workspaceMembers.deletedAt),
         ),
       )
       .limit(1);

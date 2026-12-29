@@ -52,10 +52,10 @@ export function renderPasswordResetMail(
 
   const html = [
     '<p>We received a request to reset your Workspace OS password</p>',
-    `<p><a href="${escapeHtml(url.toString())}">Reset my password</a</p>`,
-    `<p><small>This link expires in ${template.expiresInMinutes} minutes</small</p>`,
-    '<p><small>If you did not request this email, you can safely ignore it</small</p>',
-    '<p><small>Completing this reset signs out every device currently signed in</small</p>',
+    `<p><a href="${escapeHtml(url.toString())}">Reset my password</a></p>`,
+    `<p><small>This link expires in ${template.expiresInMinutes} minutes</small></p>`,
+    '<p><small>If you did not request this email, you can safely ignore it</small></p>',
+    '<p><small>Completing this reset signs out every device currently signed in</small></p>',
   ].join('');
 
   return { subject, text, html };

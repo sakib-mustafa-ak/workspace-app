@@ -55,8 +55,8 @@ export function renderVerificationMail(
 
   const html = [
     '<p>Verify your email to finish setting up your Workspace OS account</p>',
-    `<p><a href="${escapeHtml(url.toString())}">Verify my email</a</p>`,
-    `<p><small>This link expires in ${template.expiresInMinutes} minutes</small</p>`,
+    `<p><a href="${escapeHtml(url.toString())}">Verify my email</a></p>`,
+    `<p><small>This link expires in ${template.expiresInMinutes} minutes</small></p>`,
   ].join('');
 
   return { subject, text, html };

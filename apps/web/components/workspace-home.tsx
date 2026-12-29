@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowUpRight,
+  BookOpen,
   Check,
   ChevronDown,
   Circle,
@@ -366,6 +367,15 @@ export function WorkspaceHome() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {workspace.classworkEnabled && (
+            <Link
+              href={`/workspaces/${workspaceId}/classwork`}
+              className="flex items-center gap-2 rounded-lg border border-warm-400/35 bg-warm-400/10 px-3 py-2 text-xs font-medium text-warm-300 hover:bg-warm-400/20"
+            >
+              <BookOpen size={14} />
+              Classwork
+            </Link>
+          )}
           <button
             aria-label="Refresh workspace"
             disabled={refreshing}

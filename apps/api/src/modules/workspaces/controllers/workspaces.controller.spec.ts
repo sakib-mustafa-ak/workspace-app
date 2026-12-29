@@ -15,6 +15,7 @@ const mockWorkspace: WorkspaceRow = {
   logoUrl: null,
   website: null,
   settings: null,
+  classworkEnabled: false,
   archivedAt: null,
   createdAt: new Date(),
   updatedAt: new Date(),

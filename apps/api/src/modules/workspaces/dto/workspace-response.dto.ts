@@ -30,6 +30,9 @@ export class WorkspaceResponseDto {
   @ApiProperty({ nullable: true })
   website!: string | null;
 
+  @ApiProperty()
+  classworkEnabled!: boolean;
+
   @ApiProperty({ nullable: true })
   archivedAt!: Date | null;
 

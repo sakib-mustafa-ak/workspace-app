@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   check,
   index,
   pgTable,
@@ -63,6 +64,7 @@ export const workspaces = pgTable(
     website: text('website'),
 
     settings: text('settings'),
+    classworkEnabled: boolean('classwork_enabled').notNull().default(false),
 
     archivedAt: timestamp('archived_at', {
       withTimezone: true,

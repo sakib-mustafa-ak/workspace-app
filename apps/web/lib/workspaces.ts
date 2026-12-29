@@ -7,6 +7,7 @@ export type Workspace = {
   ownerId: string;
   status: string;
   description: string | null;
+  classworkEnabled?: boolean;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;

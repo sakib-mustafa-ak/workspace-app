@@ -55,7 +55,9 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
               ? "Board"
               : pathname.endsWith("/manage")
                 ? "Workspace settings"
-                : pathname.startsWith("/workspaces/")
+                : pathname.endsWith("/classwork")
+                  ? "Today’s classwork"
+                  : pathname.startsWith("/workspaces/")
                   ? "Workspace"
                   : pathname === "/notifications"
                     ? "Notifications"

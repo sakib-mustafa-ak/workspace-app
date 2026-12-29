@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, ChevronDown, LayoutGrid, Loader2, Users } from 'lucide-react';
+import { ArrowUpRight, BookOpen, ChevronDown, LayoutGrid, Loader2, Users } from 'lucide-react';
 import { boardsApi, type Board } from '@/lib/boards';
 import type { Workspace } from '@/lib/workspaces';
 
@@ -77,6 +77,16 @@ export function DashboardWorkspaceCard({ workspace: ws }: { workspace: Workspace
             </div>
           </div>
         </Link>
+        {ws.classworkEnabled && (
+          <Link
+            href={`/workspaces/${ws.id}/classwork`}
+            aria-label={`Classwork for ${ws.name}`}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-surface-700 px-2.5 text-xs font-medium text-surface-300 transition-colors hover:border-warm-400/40 hover:bg-surface-800 hover:text-warm-300 focus-visible:outline-2 focus-visible:outline-primary-400"
+          >
+            <BookOpen size={13} />
+            <span>Classwork</span>
+          </Link>
+        )}
         <button
           type="button"
           aria-label={`${open ? 'Hide' : 'Show'} boards in ${ws.name}`}

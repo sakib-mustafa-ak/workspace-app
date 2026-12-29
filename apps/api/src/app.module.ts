@@ -28,6 +28,7 @@ import { AiModule } from './modules/ai/ai.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { ChecklistModule } from './modules/checklists/checklist.module.js';
 import { AdminModule } from './modules/admin/admin.module.js';
+import { ClassworkModule } from './modules/classwork/classwork.module.js';
 
 /**
  * Root Nest module.
@@ -98,6 +99,7 @@ import { AdminModule } from './modules/admin/admin.module.js';
     AuditModule,
     ChecklistModule,
     AdminModule,
+    ClassworkModule,
   ],
   providers: [
     // Global guard execution order (runs top-to-bottom, root module first):

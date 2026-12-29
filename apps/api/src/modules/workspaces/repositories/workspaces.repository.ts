@@ -111,6 +111,7 @@ export class WorkspacesRepository {
         logoUrl: workspaces.logoUrl,
         website: workspaces.website,
         settings: workspaces.settings,
+        classworkEnabled: workspaces.classworkEnabled,
         archivedAt: workspaces.archivedAt,
         createdAt: workspaces.createdAt,
         updatedAt: workspaces.updatedAt,

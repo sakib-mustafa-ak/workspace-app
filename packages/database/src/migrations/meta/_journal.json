@@ -92,6 +92,13 @@
       "when": 1796950000000,
       "tag": "0012_focus_and_notion_plugins",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798560000000,
+      "tag": "0013_classwork_posts",
+      "breakpoints": true
     }
   ]
 }

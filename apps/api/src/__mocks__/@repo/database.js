@@ -44,7 +44,10 @@ module.exports = {
   MAX_PENDING_INVITATIONS_PER_WORKSPACE: 200,
   users: { id: 'users.id' },
   sessions: { id: 'sessions.id' },
-  workspaces: { id: 'workspaces.id' },
+  workspaces: {
+    id: 'workspaces.id',
+    classworkEnabled: 'workspaces.classworkEnabled',
+  },
   workspaceMembers: { id: 'workspaceMembers.id' },
   invitations: { id: 'invitations.id' },
   boards: { id: 'boards.id' },
@@ -69,6 +72,13 @@ module.exports = {
   uploadedFiles: { id: 'uploadedFiles.id' },
   auditEvents: { id: 'auditEvents.id' },
   checklistItems: { id: 'checklistItems.id' },
+  classworkPosts: {
+    id: 'classworkPosts.id',
+    workspaceId: 'classworkPosts.workspaceId',
+    authorId: 'classworkPosts.authorId',
+    idempotencyKey: 'classworkPosts.idempotencyKey',
+    deletedAt: 'classworkPosts.deletedAt',
+  },
   NotificationStatus: { CREATED: 'CREATED', QUEUED: 'QUEUED', DELIVERED: 'DELIVERED', READ: 'READ', ARCHIVED: 'ARCHIVED' },
   NotificationType: { COMMENT_ADDED: 'COMMENT_ADDED', BOARD_SHARED: 'BOARD_SHARED', WORKSPACE_UPDATED: 'WORKSPACE_UPDATED', MENTION_CREATED: 'MENTION_CREATED', MEMBER_ADDED: 'MEMBER_ADDED', INVITATION_ACCEPTED: 'INVITATION_ACCEPTED', TASK_ASSIGNED: 'TASK_ASSIGNED', TASK_UNASSIGNED: 'TASK_UNASSIGNED', TASK_DELETED: 'TASK_DELETED', FILE_UPLOADED: 'FILE_UPLOADED' },
   notificationTypeEnum: {

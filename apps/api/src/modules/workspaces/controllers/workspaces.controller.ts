@@ -277,6 +277,7 @@ function toWorkspaceResponse(ws: {
   description: string | null;
   logoUrl: string | null;
   website: string | null;
+  classworkEnabled?: boolean;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -292,6 +293,7 @@ function toWorkspaceResponse(ws: {
     description: ws.description,
     logoUrl: ws.logoUrl,
     website: ws.website,
+    classworkEnabled: Boolean(ws.classworkEnabled),
     archivedAt: ws.archivedAt,
     createdAt: ws.createdAt,
     updatedAt: ws.updatedAt,

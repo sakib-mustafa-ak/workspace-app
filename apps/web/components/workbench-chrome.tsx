@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Columns3,
   FolderTree,
+  GraduationCap,
   Keyboard,
   LayoutDashboard,
   LogOut,
@@ -86,7 +87,8 @@ export function WorkbenchTitleBar({
 }
 
 const activities = [
-  { href: "/dashboard", label: "Dashboard", Icon: LayoutDashboard },
+  { href: "/dashboard", label: "Personal", Icon: LayoutDashboard },
+  { href: "/courses", label: "Courses", Icon: GraduationCap },
   { href: "/dashboard/plugins", label: "Plugins", Icon: Puzzle },
   { href: "/notifications", label: "Notifications", Icon: Bell },
   { href: "/users", label: "People", Icon: Users },
@@ -159,7 +161,12 @@ export function WorkbenchActivityBar({
           <Search size={22} strokeWidth={1.5} />
           <span className="workbench-activity-label">Search</span>
         </button>
-        {activities.map(({ href, label, Icon }) => (
+        {activities.map(({ href, label, Icon }) => {
+          const isCurrent =
+            pathname === href ||
+            (href === "/courses" && pathname.endsWith("/classwork")) ||
+            (href === "/users" && pathname.startsWith("/users/"));
+          return (
           <Link
             key={href}
             href={href}
@@ -169,13 +176,8 @@ export function WorkbenchActivityBar({
                 : label
             }
             title={label}
-            aria-current={
-              pathname === href ||
-              (href === "/users" && pathname.startsWith("/users/"))
-                ? "page"
-                : undefined
-            }
-            className={`workbench-activity-item relative flex h-12 shrink-0 items-center justify-center gap-3 border-l-2 transition-colors ${pathname === href || (href === "/users" && pathname.startsWith("/users/")) ? "border-primary-400 bg-surface-800/30 text-surface-100" : "border-transparent text-surface-500 hover:text-surface-200"}`}
+            aria-current={isCurrent ? "page" : undefined}
+            className={`workbench-activity-item relative flex h-12 shrink-0 items-center justify-center gap-3 border-l-2 transition-colors ${isCurrent ? "border-primary-400 bg-surface-800/30 text-surface-100" : "border-transparent text-surface-500 hover:text-surface-200"}`}
           >
             <Icon size={22} strokeWidth={1.5} />
             <span className="workbench-activity-label">{label}</span>
@@ -188,7 +190,8 @@ export function WorkbenchActivityBar({
               </span>
             )}
           </Link>
-        ))}
+          );
+        })}
         <div className="mt-auto border-t border-surface-800">
           {user?.isAdmin && (
             <Link

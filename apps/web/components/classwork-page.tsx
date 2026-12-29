@@ -14,10 +14,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
+import { PrimaryModeNav } from "@/components/primary-mode-nav";
 import {
   classworkApi,
   createPublishIdempotencyKey,
   formatPublicationDate,
+  getCourseRoleLabel,
   replaceEditedPost,
   upsertPublishedPost,
   validateClassworkInput,
@@ -445,25 +447,39 @@ export function ClassworkPage() {
   if (!data) return null;
 
   const [latestPost, ...earlierPosts] = data.posts;
+  const roleLabel = getCourseRoleLabel(data.role, data.canPublish);
 
   return (
     <div className="mx-auto w-full max-w-3xl min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6">
-      <div className="mb-4">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <PrimaryModeNav active="courses" />
         <Link
-          href={`/workspaces/${workspaceId}`}
-          className="inline-flex items-center gap-1.5 text-xs text-surface-400 hover:text-surface-200"
+          href="/courses"
+          className="inline-flex items-center gap-1.5 text-xs text-surface-400 hover:text-surface-200 focus-visible:outline-2 focus-visible:outline-primary-400"
         >
           <ArrowLeft size={13} aria-hidden="true" />
-          Back to {data.course.name}
+          Back to Courses
         </Link>
       </div>
 
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-surface-800 pb-5">
         <div className="min-w-0 flex-1">
-          <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-surface-500">
-            <BookOpen size={12} aria-hidden="true" />
-            <span className="truncate">{data.course.name}</span>
-          </p>
+          <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em] text-surface-400">
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <BookOpen size={12} className="shrink-0" aria-hidden="true" />
+              <span className="truncate">{data.course.name}</span>
+            </span>
+            <span
+              data-course-role={roleLabel}
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-normal normal-case ${
+                data.canPublish
+                  ? "border-warm-400/40 bg-warm-400/15 text-warm-300"
+                  : "border-surface-700 bg-surface-800 text-surface-300"
+              }`}
+            >
+              {roleLabel}
+            </span>
+          </div>
           <h1 className="text-2xl font-semibold tracking-tight text-surface-100">
             Today’s classwork
           </h1>

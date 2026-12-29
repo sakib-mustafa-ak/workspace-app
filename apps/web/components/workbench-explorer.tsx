@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
+  BookOpen,
   ChevronDown,
   ChevronRight,
   Columns3,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { workspacesApi, type Workspace } from "@/lib/workspaces";
+import { splitPersonalAndCourseWorkspaces } from "@/lib/classwork";
 import { boardsApi, type Board, type BoardColumn } from "@/lib/boards";
 
 const rowClass =
@@ -309,16 +311,59 @@ export function WorkbenchExplorer({
             Create your first workspace
           </Link>
         ) : (
-          <ul>
-            {workspaces.map((workspace) => (
-              <WorkspaceRow
-                key={workspace.id}
-                workspace={workspace}
-                version={version}
-                onLabel={onLabel}
-              />
-            ))}
-          </ul>
+          (() => {
+            const { personalWorkspaces, courseWorkspaces } =
+              splitPersonalAndCourseWorkspaces(workspaces);
+            return (
+              <>
+                {personalWorkspaces.length === 0 ? (
+                  <Link
+                    href="/dashboard"
+                    className="block px-4 py-3 text-xs text-primary-400"
+                  >
+                    Create your first workspace
+                  </Link>
+                ) : (
+                  <ul>
+                    {personalWorkspaces.map((workspace) => (
+                      <WorkspaceRow
+                        key={workspace.id}
+                        workspace={workspace}
+                        version={version}
+                        onLabel={onLabel}
+                      />
+                    ))}
+                  </ul>
+                )}
+                {courseWorkspaces.length > 0 && (
+                  <div className="mt-3 border-t border-surface-800/80 pt-2">
+                    <p className="px-4 py-1 text-[10px] font-medium uppercase tracking-wider text-surface-500">
+                      Courses
+                    </p>
+                    <ul>
+                      {courseWorkspaces.map((course) => (
+                        <li key={course.id}>
+                          <Link
+                            href={`/workspaces/${course.id}/classwork`}
+                            className={`${rowClass} pl-4`}
+                            title={course.name}
+                          >
+                            <BookOpen
+                              size={13}
+                              className="shrink-0 text-warm-300"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {course.name}
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            );
+          })()
         )}
       </div>
     </nav>

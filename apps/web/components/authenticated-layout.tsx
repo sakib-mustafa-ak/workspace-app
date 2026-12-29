@@ -46,8 +46,10 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
     pathname === "/onboarding"
       ? "Set up workspace"
       : pathname === "/dashboard"
-        ? "Dashboard"
-        : pathname === "/dashboard/plugins"
+        ? "Personal"
+        : pathname === "/courses"
+          ? "Courses"
+          : pathname === "/dashboard/plugins"
           ? "Plugins"
           : pathname.endsWith("/canvas")
             ? "Canvas"
@@ -139,8 +141,13 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
   const shortcuts = [
     {
       keys: ["g", "d"],
-      description: "Go to Dashboard",
+      description: "Go to Personal",
       action: () => router.push("/dashboard"),
+    },
+    {
+      keys: ["g", "c"],
+      description: "Go to Courses",
+      action: () => router.push("/courses"),
     },
     {
       keys: ["g", "n"],
@@ -165,7 +172,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
   const explorerTrapRef = useFocusTrap(mobileExplorer && !desktop, closeMobileExplorer);
   // Leave a usable editor even when both sidebars are enlarged.
   const availableWidth =
-    viewportWidth - (pathname === "/dashboard" ? 176 : 48) - 320;
+    viewportWidth - (pathname === "/dashboard" || pathname === "/courses" ? 176 : 48) - 320;
   const explorerMax = Math.max(
     180,
     Math.min(400, availableWidth - (layout.secondary ? 220 : 0)),
@@ -231,7 +238,7 @@ function WorkbenchShell({ children }: { children: ReactNode }) {
       />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <WorkbenchActivityBar
-          expanded={pathname === "/dashboard"}
+          expanded={pathname === "/dashboard" || pathname === "/courses"}
           onExplorer={toggleExplorer}
           onSearch={() => setSearchOpen(true)}
           explorerOpen={desktop ? layout.explorer : mobileExplorer}

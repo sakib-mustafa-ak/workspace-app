@@ -238,9 +238,13 @@ export class WorkspacesService {
     return this.workspacesRepo.listByUser(userId);
   }
 
-  public async listByUserWithStats(
-    userId: string,
-  ): Promise<(WorkspaceRow & { memberCount: number; boardCount: number })[]> {
+  public async listByUserWithStats(userId: string): Promise<
+    (WorkspaceRow & {
+      myRole?: WorkspaceRole;
+      memberCount: number;
+      boardCount: number;
+    })[]
+  > {
     const list = await this.workspacesRepo.listByUser(userId);
     if (list.length === 0) return [];
 

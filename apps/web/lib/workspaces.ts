@@ -8,6 +8,7 @@ export type Workspace = {
   status: string;
   description: string | null;
   classworkEnabled?: boolean;
+  myRole?: string;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;

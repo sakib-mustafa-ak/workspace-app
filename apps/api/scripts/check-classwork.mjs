@@ -116,10 +116,17 @@ try {
   const personalWorkspaces = await workspacesRepo.listByUser(personalOwnerId);
   assert.equal(personalWorkspaces.length, 1);
   assert.equal(personalWorkspaces[0].classworkEnabled, false);
+  assert.equal(personalWorkspaces[0].myRole, 'OWNER');
 
   const facultyWorkspaces = await workspacesRepo.listByUser(facultyId);
   assert.equal(facultyWorkspaces.length, 1);
   assert.equal(facultyWorkspaces[0].classworkEnabled, true);
+  assert.equal(facultyWorkspaces[0].myRole, 'OWNER');
+
+  const studentWorkspaces = await workspacesRepo.listByUser(studentId);
+  assert.equal(studentWorkspaces.length, 1);
+  assert.equal(studentWorkspaces[0].classworkEnabled, true);
+  assert.equal(studentWorkspaces[0].myRole, 'VIEWER');
 
   await request(server)
     .get(personalPath)
@@ -300,8 +307,63 @@ try {
   assert.equal(posts[2].topic, 'Lecture 1: Course Overview (Corrected)');
   assert.equal(posts[2].publishedAt, yesterday.toISOString());
 
+  // 7. Fixture-only second course: same account teaches CS 101 (OWNER) and attends MATH 204 (VIEWER)
+  const secondCourseId = randomUUID();
+  await db.insert(schema.workspaces).values({
+    id: secondCourseId,
+    name: 'MATH 204 — Linear Algebra',
+    slug: 'math-204-la',
+    ownerId: outsiderId,
+    status: 'ACTIVE',
+    classworkEnabled: true,
+  });
+  await db.insert(schema.workspaceMembers).values([
+    {
+      workspaceId: secondCourseId,
+      userId: outsiderId,
+      role: 'OWNER',
+      status: 'ACTIVE',
+      joinedAt: new Date(),
+      deletedAt: null,
+    },
+    {
+      workspaceId: secondCourseId,
+      userId: facultyId,
+      role: 'VIEWER',
+      status: 'ACTIVE',
+      joinedAt: new Date(),
+      deletedAt: null,
+    },
+  ]);
+
+  const dualRoleWorkspaces = await workspacesRepo.listByUser(facultyId);
+  const cs101Row = dualRoleWorkspaces.find((w) => w.id === courseId);
+  const math204Row = dualRoleWorkspaces.find((w) => w.id === secondCourseId);
+  assert.equal(cs101Row?.myRole, 'OWNER');
+  assert.equal(math204Row?.myRole, 'VIEWER');
+
+  const cs101View = await request(server)
+    .get(basePath)
+    .set('x-test-user', facultyId)
+    .expect(200);
+  assert.equal(cs101View.body.data.canPublish, true);
+
+  const math204Path = `/api/v1/workspaces/${secondCourseId}/classwork`;
+  const math204View = await request(server)
+    .get(math204Path)
+    .set('x-test-user', facultyId)
+    .expect(200);
+  assert.equal(math204View.body.data.role, 'VIEWER');
+  assert.equal(math204View.body.data.canPublish, false);
+
+  await request(server)
+    .post(math204Path)
+    .set('x-test-user', facultyId)
+    .send({ topic: 'Student Cannot Post', instructions: 'Denied by server' })
+    .expect(403);
+
   console.log(
-    'Classwork integration passed: course eligibility, idempotent retries, intentional identical posts, midnight-spanning order after edit, and faculty/student/personal-owner/outsider permissions verified.',
+    'Classwork integration passed: course eligibility, dual-role per-course permissions, idempotent retries, intentional identical posts, midnight-spanning order after edit, and faculty/student/personal-owner/outsider permissions verified.',
   );
 } finally {
   if (app) await app.close();

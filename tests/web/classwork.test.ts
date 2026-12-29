@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import {
   createPublishIdempotencyKey,
   formatPublicationDate,
+  getCourseRoleLabel,
   replaceEditedPost,
+  splitPersonalAndCourseWorkspaces,
   upsertPublishedPost,
   validateClassworkInput,
   type ClassworkPost,
@@ -91,5 +93,23 @@ describe("Today's classwork client helpers", () => {
     expect(first.trim().length).toBeGreaterThan(0);
     expect(second.trim().length).toBeGreaterThan(0);
     expect(first).not.toBe(second);
+  });
+
+  it("splits personal and course workspaces and maps course roles cleanly", () => {
+    const { personalWorkspaces, courseWorkspaces } =
+      splitPersonalAndCourseWorkspaces([
+        { id: "w1", classworkEnabled: false },
+        { id: "c1", classworkEnabled: true },
+        { id: "w2" },
+        { id: "c2", classworkEnabled: true },
+      ]);
+    expect(personalWorkspaces.map((w) => w.id)).toEqual(["w1", "w2"]);
+    expect(courseWorkspaces.map((w) => w.id)).toEqual(["c1", "c2"]);
+
+    expect(getCourseRoleLabel("OWNER")).toBe("Instructor");
+    expect(getCourseRoleLabel("ADMIN")).toBe("Instructor");
+    expect(getCourseRoleLabel("VIEWER", false)).toBe("Student");
+    expect(getCourseRoleLabel("VIEWER", true)).toBe("Instructor");
+    expect(getCourseRoleLabel(undefined)).toBe("Student");
   });
 });

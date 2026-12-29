@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type {
   WorkspaceStatus,
   WorkspaceRole,
@@ -32,6 +32,9 @@ export class WorkspaceResponseDto {
 
   @ApiProperty()
   classworkEnabled!: boolean;
+
+  @ApiPropertyOptional({ example: 'OWNER' })
+  myRole?: WorkspaceRole;
 
   @ApiProperty({ nullable: true })
   archivedAt!: Date | null;

@@ -7,17 +7,20 @@ import {
   LayoutDashboard,
   Loader2,
   ArrowRight,
+  CalendarDays,
   Columns3,
   Puzzle,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/auth-context';
 import { workspacesApi, type Invitation, type Workspace } from '@/lib/workspaces';
+import { splitPersonalAndCourseWorkspaces } from '@/lib/classwork';
 import { tasksApi, type Task } from '@/lib/tasks';
 import { boardsApi, type Board } from '@/lib/boards';
 import { EmailVerificationBanner } from '@/components/email-verification-banner';
 import { getRecentBoards, type RecentBoard } from '@/lib/recent-activity';
 import { getLastActiveWorkspace } from '@/lib/active-workspace';
 import { DashboardEvents } from '@/components/dashboard-events';
+import { PrimaryModeNav } from '@/components/primary-mode-nav';
 import { SkeletonCard } from '@/components/skeleton';
 import { DashboardWorkspaceCard } from '@/components/dashboard-workspace-card';
 import { useToast } from '@/contexts/toast-context';
@@ -251,15 +254,17 @@ function DashboardContent() {
 
   useEffect(() => { loadWorkspaces(); }, []);
 
+  const { personalWorkspaces } = splitPersonalAndCourseWorkspaces(workspaces);
+
   useEffect(() => {
-    if (!user || workspaces.length === 0) {
+    if (!user || personalWorkspaces.length === 0) {
       setLastActiveWs(null);
       return;
     }
     const stored = getLastActiveWorkspace(user.id);
-    const match = stored ? workspaces.find((w) => w.id === stored) : undefined;
+    const match = stored ? personalWorkspaces.find((w) => w.id === stored) : undefined;
     setLastActiveWs(match ?? null);
-  }, [user, workspaces]);
+  }, [user, personalWorkspaces]);
 
   useEffect(() => {
     workspacesApi.listMyPendingInvitations?.()
@@ -272,27 +277,31 @@ function DashboardContent() {
   }, []);
 
   return (
-    <div className="flex-1 shrink-0 bg-surface-950">
-      <div className="mx-auto w-full max-w-6xl px-5 py-6 sm:px-6">
+    <div className="min-w-0 flex-1 shrink-0 overflow-x-hidden bg-surface-950">
+      <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-6">
         <EmailVerificationBanner />
 
       <header className="mb-6 border-b border-surface-800 pb-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <PrimaryModeNav active="personal" />
+          <p className="font-mono text-[11px] text-surface-500">personal / overview</p>
+        </div>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="mb-2 font-mono text-[11px] text-surface-500">workspace / overview</p>
+          <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
               Hello, {user?.displayName || 'there'}
             </h1>
-            <p className="mt-2 text-sm text-surface-500">Pick up where you left off.</p>
+            <p className="mt-2 text-sm text-surface-500">Boards, tasks, and calendar in one place.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-          <Link href="/dashboard/plugins" className="flex items-center gap-2 rounded-lg border border-surface-700 bg-surface-900 px-4 py-2.5 text-xs font-medium text-surface-200 hover:border-surface-500"><Puzzle size={16} />Plugins</Link>
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          <Link href="/calendar" className="flex items-center gap-2 rounded-lg border border-surface-700 bg-surface-900 px-3.5 py-2 text-xs font-medium text-surface-200 hover:border-surface-500"><CalendarDays size={15} />Calendar</Link>
+          <Link href="/dashboard/plugins" className="flex items-center gap-2 rounded-lg border border-surface-700 bg-surface-900 px-3.5 py-2 text-xs font-medium text-surface-200 hover:border-surface-500"><Puzzle size={15} />Plugins</Link>
           <button
             onClick={() => setShowCreate(true)}
             aria-expanded={showCreate}
-            className="gold-accent flex w-fit shrink-0 items-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-medium transition-colors"
+            className="gold-accent flex w-fit shrink-0 items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors"
           >
-            <Plus size={16} />
+            <Plus size={15} />
             New workspace
           </button>
           </div>
@@ -357,7 +366,7 @@ function DashboardContent() {
                 </SkeletonCard>
               ))}
             </div>
-          ) : workspaces.length === 0 ? (
+          ) : personalWorkspaces.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-surface-700/50 bg-surface-900/30 py-24">
               <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-surface-800">
                 <LayoutDashboard size={36} className="text-surface-600" />
@@ -371,9 +380,9 @@ function DashboardContent() {
             </div>
           ) : (
             <section aria-labelledby="workspaces-title">
-              <div className="mb-4 flex items-center justify-between gap-3"><h2 id="workspaces-title" className="text-sm font-semibold text-surface-200">Your workspaces <span className="ml-2 text-xs font-normal text-surface-500">{workspaces.length}</span></h2><span className="hidden text-[11px] text-surface-600 sm:inline">Hover to preview boards</span></div>
+              <div className="mb-4 flex items-center justify-between gap-3"><h2 id="workspaces-title" className="text-sm font-semibold text-surface-200">Your workspaces <span className="ml-2 text-xs font-normal text-surface-500">{personalWorkspaces.length}</span></h2><span className="hidden text-[11px] text-surface-600 sm:inline">Hover to preview boards</span></div>
               <div className="space-y-3">
-                {workspaces.map((ws) => (
+                {personalWorkspaces.map((ws) => (
                   <DashboardWorkspaceCard key={ws.id} workspace={ws} />
                 ))}
               </div>

@@ -130,6 +130,33 @@ export function replaceEditedPost(
   return posts.map((item) => (item.id === updated.id ? updated : item));
 }
 
+export type CourseRoleLabel = "Instructor" | "Student";
+
+export function getCourseRoleLabel(
+  role: string | undefined,
+  canPublish?: boolean,
+): CourseRoleLabel {
+  if (canPublish === true || role === "OWNER" || role === "ADMIN") {
+    return "Instructor";
+  }
+  return "Student";
+}
+
+export function splitPersonalAndCourseWorkspaces<
+  T extends { classworkEnabled?: boolean },
+>(workspaces: T[]): { personalWorkspaces: T[]; courseWorkspaces: T[] } {
+  const personalWorkspaces: T[] = [];
+  const courseWorkspaces: T[] = [];
+  for (const ws of workspaces) {
+    if (ws.classworkEnabled) {
+      courseWorkspaces.push(ws);
+    } else {
+      personalWorkspaces.push(ws);
+    }
+  }
+  return { personalWorkspaces, courseWorkspaces };
+}
+
 export function createPublishIdempotencyKey(): string {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID();

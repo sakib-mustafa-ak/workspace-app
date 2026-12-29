@@ -9,6 +9,7 @@ import {
   sql,
   type Db,
   type NewWorkspaceRow,
+  type WorkspaceRole,
   type WorkspaceRow,
   workspaceMembers,
   workspaces,
@@ -98,7 +99,7 @@ export class WorkspacesRepository {
   public async listByUser(
     userId: string,
     opts: { limit?: number; offset?: number } = {},
-  ): Promise<WorkspaceRow[]> {
+  ): Promise<(WorkspaceRow & { myRole?: WorkspaceRole })[]> {
     const { limit = 20, offset = 0 } = opts;
     const rows = await this.db
       .select({
@@ -112,6 +113,7 @@ export class WorkspacesRepository {
         website: workspaces.website,
         settings: workspaces.settings,
         classworkEnabled: workspaces.classworkEnabled,
+        myRole: workspaceMembers.role,
         archivedAt: workspaces.archivedAt,
         createdAt: workspaces.createdAt,
         updatedAt: workspaces.updatedAt,

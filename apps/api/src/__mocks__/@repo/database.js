@@ -48,7 +48,7 @@ module.exports = {
     id: 'workspaces.id',
     classworkEnabled: 'workspaces.classworkEnabled',
   },
-  workspaceMembers: { id: 'workspaceMembers.id' },
+  workspaceMembers: { id: 'workspaceMembers.id', role: 'workspaceMembers.role' },
   invitations: { id: 'invitations.id' },
   boards: { id: 'boards.id' },
   boardColumns: { id: 'boardColumns.id' },

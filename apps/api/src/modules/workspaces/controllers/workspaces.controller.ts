@@ -278,6 +278,7 @@ function toWorkspaceResponse(ws: {
   logoUrl: string | null;
   website: string | null;
   classworkEnabled?: boolean;
+  myRole?: WorkspaceResponseDto['myRole'];
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -294,6 +295,7 @@ function toWorkspaceResponse(ws: {
     logoUrl: ws.logoUrl,
     website: ws.website,
     classworkEnabled: Boolean(ws.classworkEnabled),
+    ...(ws.myRole ? { myRole: ws.myRole } : {}),
     archivedAt: ws.archivedAt,
     createdAt: ws.createdAt,
     updatedAt: ws.updatedAt,

@@ -1,11 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import {
-  IsEmail,
-  IsISO8601,
-  IsOptional,
-  IsString,
-  MaxLength,
-} from 'class-validator';
+import { IsISO8601, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export const ASSIGNMENT_TITLE_MAX_LENGTH = 160;
 export const ASSIGNMENT_INSTRUCTIONS_MAX_LENGTH = 5000;
@@ -93,7 +87,7 @@ export class CreateAssignmentDto {
   dueTimezone!: string;
 
   @IsOptional()
-  @IsEmail()
+  @IsString()
   @MaxLength(254)
   driveAccountEmail?: string;
 

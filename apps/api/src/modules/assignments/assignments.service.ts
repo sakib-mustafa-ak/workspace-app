@@ -95,12 +95,22 @@ export interface RosterRowView {
   lastCheckedAt: string | null;
 }
 
+export type DriveConnectionStatus = 'CONNECTED' | 'RECONNECT_REQUIRED';
+
+export interface VerifiedCourseDriveConnection {
+  userId: string;
+  email: string;
+  displayName: string;
+  isCurrentUser: boolean;
+}
+
 export interface AssignmentDetailView {
   course: { id: string; name: string; slug: string };
   assignment: AssignmentSummaryView;
   role: string;
   canManage: boolean;
   driveOAuthConfigured: boolean;
+  driveConnectionStatus: DriveConnectionStatus;
   facultyDriveEmail: string | null;
   myStudentId: string | null;
   mySubmission: SubmissionView | null;
@@ -202,11 +212,20 @@ export class AssignmentsService {
     const studentsCount = canManage
       ? (await this.listEnrolledStudents(workspaceId)).length
       : undefined;
+    const availableDriveConnections = canManage
+      ? await this.listVerifiedDriveConnections(workspaceId, userId)
+      : undefined;
 
     return {
       course: { id: course.id, name: course.name, slug: course.slug },
       role: membership.role,
       canManage,
+      ...(canManage
+        ? {
+            driveOAuthConfigured: this.driveClient.isOAuthConfigured(),
+            availableDriveConnections,
+          }
+        : {}),
       myStudentId: membership.studentId ?? null,
       assignments: assignments.map((a) => {
         if (canManage) {
@@ -259,11 +278,32 @@ export class AssignmentsService {
       dto.idempotencyKey,
     );
 
-    const instructorIds = await this.listInstructorUserIds(workspaceId, userId);
-    const driveAccountEmail =
-      dto.driveAccountEmail?.trim() ||
-      (await this.driveClient.getConnectedAccountEmail(instructorIds)) ||
-      null;
+    const availableConnections = await this.listVerifiedDriveConnections(
+      workspaceId,
+      userId,
+    );
+    if (availableConnections.length === 0) {
+      throw new BadRequestException(
+        'Connect Google Drive before publishing an assignment.',
+      );
+    }
+
+    const requestedDriveEmail = dto.driveAccountEmail?.trim() ?? '';
+    let driveAccountEmail: string;
+    if (requestedDriveEmail) {
+      const matched = availableConnections.find(
+        (conn) =>
+          conn.email.toLowerCase() === requestedDriveEmail.toLowerCase(),
+      );
+      if (!matched) {
+        throw new BadRequestException(
+          'Select a verified Google Drive connection authorized for this course.',
+        );
+      }
+      driveAccountEmail = matched.email;
+    } else {
+      driveAccountEmail = availableConnections[0].email;
+    }
 
     if (idempotencyKey) {
       const existing = await this.findAssignmentByIdempotencyKey(
@@ -319,14 +359,10 @@ export class AssignmentsService {
     const assignment = await this.requireAssignment(workspaceId, assignmentId);
     const canManage = isLecturerRole(membership.role);
 
-    const instructorIds = await this.listInstructorUserIds(
+    const driveState = await this.resolveAssignmentDriveState(
       workspaceId,
-      assignment.authorId,
+      assignment,
     );
-    const facultyDriveEmail =
-      assignment.driveAccountEmail ??
-      (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
-      null;
 
     if (!canManage) {
       const [mine] = await this.db
@@ -340,13 +376,18 @@ export class AssignmentsService {
         )
         .limit(1);
 
+      const summary = this.toAssignmentSummary(assignment);
       return {
         course: { id: course.id, name: course.name, slug: course.slug },
-        assignment: this.toAssignmentSummary(assignment),
+        assignment:
+          driveState.status === 'CONNECTED'
+            ? { ...summary, driveAccountEmail: driveState.facultyDriveEmail }
+            : { ...summary, driveAccountEmail: null },
         role: membership.role,
         canManage: false,
         driveOAuthConfigured: this.driveClient.isOAuthConfigured(),
-        facultyDriveEmail,
+        driveConnectionStatus: driveState.status,
+        facultyDriveEmail: driveState.facultyDriveEmail,
         myStudentId: membership.studentId ?? null,
         mySubmission: mine ? toSubmissionView(mine, assignment.dueAt) : null,
       };
@@ -399,7 +440,8 @@ export class AssignmentsService {
       role: membership.role,
       canManage: true,
       driveOAuthConfigured: this.driveClient.isOAuthConfigured(),
-      facultyDriveEmail,
+      driveConnectionStatus: driveState.status,
+      facultyDriveEmail: driveState.facultyDriveEmail,
       myStudentId: membership.studentId ?? null,
       mySubmission: null,
       roster,
@@ -433,20 +475,21 @@ export class AssignmentsService {
       dto.driveUrl ?? '',
     );
 
-    const instructorIds = await this.listInstructorUserIds(
+    const driveState = await this.resolveAssignmentDriveState(
       workspaceId,
-      assignment.authorId,
+      assignment,
     );
-    const facultyDriveEmail =
-      assignment.driveAccountEmail ??
-      (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
-      null;
+    if (driveState.status !== 'CONNECTED' || !driveState.facultyDriveEmail) {
+      throw new ConflictException(
+        'This assignment requires the instructor to reconnect Google Drive before students can share and submit files.',
+      );
+    }
 
     const inspection = await this.inspectForStudent(
-      instructorIds,
+      driveState.instructorIds,
       fileId,
       studentId,
-      facultyDriveEmail,
+      driveState.facultyDriveEmail,
     );
 
     const now = new Date();
@@ -556,20 +599,16 @@ export class AssignmentsService {
       throw new NotFoundException('No submission found for this student.');
     }
 
-    const instructorIds = await this.listInstructorUserIds(
+    const driveState = await this.resolveAssignmentDriveState(
       workspaceId,
-      assignment.authorId,
+      assignment,
     );
-    const facultyDriveEmail =
-      assignment.driveAccountEmail ??
-      (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
-      null;
 
     const inspection = await this.inspectForStudent(
-      instructorIds,
+      driveState.instructorIds,
       existing.driveFileId,
       studentId,
-      facultyDriveEmail,
+      driveState.targetEmail,
     );
 
     const now = new Date();
@@ -628,21 +667,17 @@ export class AssignmentsService {
       throw new NotFoundException('No submission found for this student.');
     }
 
-    const instructorIds = await this.listInstructorUserIds(
+    const driveState = await this.resolveAssignmentDriveState(
       workspaceId,
-      assignment.authorId,
+      assignment,
     );
-    const facultyDriveEmail =
-      assignment.driveAccountEmail ??
-      (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
-      null;
 
     // Recheck Drive metadata before downloading because name/permissions/content may have changed.
     const inspection = await this.inspectForStudent(
-      instructorIds,
+      driveState.instructorIds,
       submission.driveFileId,
       studentId,
-      facultyDriveEmail,
+      driveState.targetEmail,
     );
     const now = new Date();
     await this.db
@@ -668,9 +703,9 @@ export class AssignmentsService {
     }
 
     const downloaded = await this.driveClient.downloadFile(
-      instructorIds,
+      driveState.instructorIds,
       submission.driveFileId,
-      { targetAccountEmail: facultyDriveEmail },
+      { targetAccountEmail: driveState.targetEmail },
     );
     if (!downloaded.ok) {
       const nextStatus: AssignmentFileStatus =
@@ -818,9 +853,11 @@ export class AssignmentsService {
     });
     if (!outcome.ok) {
       return {
-        fileStatus:
-          outcome.reason === 'PROVIDER_ERROR' ? 'NEEDS_ACCESS' : 'NEEDS_ACCESS',
-        fileStatusDetail: outcome.message,
+        fileStatus: 'NEEDS_ACCESS',
+        fileStatusDetail:
+          outcome.reason === 'NOT_CONNECTED'
+            ? 'The Google Drive connection for this assignment was changed or removed. Reconnect Google Drive before verifying submissions.'
+            : outcome.message,
         driveFileName: null,
         driveMimeType: null,
         driveFileSize: null,
@@ -946,6 +983,83 @@ export class AssignmentsService {
           isNull(workspaceMembers.deletedAt),
         ),
       );
+  }
+
+  private async listVerifiedDriveConnections(
+    workspaceId: string,
+    currentUserId?: string,
+  ): Promise<VerifiedCourseDriveConnection[]> {
+    const instructorIds = await this.listInstructorUserIds(
+      workspaceId,
+      currentUserId,
+    );
+    if (instructorIds.length === 0) return [];
+    const connected =
+      await this.driveClient.listConnectedAccounts(instructorIds);
+    if (connected.length === 0) return [];
+
+    const userRows = await this.db
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(
+        inArray(
+          users.id,
+          connected.map((c) => c.userId),
+        ),
+      );
+    const displayNameById = new Map(userRows.map((u) => [u.id, u.displayName]));
+
+    return connected.map((entry) => ({
+      userId: entry.userId,
+      email: entry.email,
+      displayName: displayNameById.get(entry.userId) ?? 'Instructor',
+      isCurrentUser: Boolean(currentUserId && entry.userId === currentUserId),
+    }));
+  }
+
+  private async resolveAssignmentDriveState(
+    workspaceId: string,
+    assignment: CourseAssignmentRow,
+  ): Promise<{
+    instructorIds: string[];
+    status: DriveConnectionStatus;
+    facultyDriveEmail: string | null;
+    targetEmail: string | null;
+  }> {
+    const instructorIds = await this.listInstructorUserIds(
+      workspaceId,
+      assignment.authorId,
+    );
+    const connected =
+      await this.driveClient.listConnectedAccounts(instructorIds);
+    const boundEmail = assignment.driveAccountEmail?.trim() ?? '';
+    if (!boundEmail) {
+      return {
+        instructorIds,
+        status: 'RECONNECT_REQUIRED',
+        facultyDriveEmail: null,
+        targetEmail: null,
+      };
+    }
+
+    const matched = connected.find(
+      (entry) => entry.email.toLowerCase() === boundEmail.toLowerCase(),
+    );
+    if (!matched) {
+      return {
+        instructorIds,
+        status: 'RECONNECT_REQUIRED',
+        facultyDriveEmail: null,
+        targetEmail: boundEmail,
+      };
+    }
+
+    return {
+      instructorIds,
+      status: 'CONNECTED',
+      facultyDriveEmail: matched.email,
+      targetEmail: matched.email,
+    };
   }
 
   private async listInstructorUserIds(

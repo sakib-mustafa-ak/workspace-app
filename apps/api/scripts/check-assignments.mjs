@@ -259,20 +259,49 @@ try {
   ]);
 
   let privateFileAccessible = false;
+  const connectedEmails = new Map([
+    [instructorId, 'prof.ada.drive@example.edu'],
+    [instructorBId, 'prof.b.drive@example.edu'],
+    [otherInstructorId, null],
+  ]);
+
+  const listConnectedFor = (instIds) =>
+    (instIds ?? [])
+      .map((uid) => {
+        const email = connectedEmails.get(uid) ?? null;
+        return email ? { userId: uid, email } : null;
+      })
+      .filter(Boolean);
+
   const fakeDrive = {
     isOAuthConfigured: () => true,
+    listConnectedAccounts: async (instIds) => listConnectedFor(instIds),
     getConnectedAccountEmail: async (instIds, options) => {
-      if (options?.targetAccountEmail) return options.targetAccountEmail;
-      return instIds?.[0] === instructorBId
-        ? 'prof.b.drive@example.edu'
-        : 'prof.ada.drive@example.edu';
+      const available = listConnectedFor(instIds);
+      if (options?.targetAccountEmail) {
+        const found = available.find(
+          (entry) =>
+            entry.email.toLowerCase() ===
+            options.targetAccountEmail.trim().toLowerCase(),
+        );
+        return found ? found.email : null;
+      }
+      return available[0]?.email ?? null;
     },
     inspectFile: async (instIds, fileId, options) => {
-      const activeEmail =
-        options?.targetAccountEmail ??
-        (instIds?.[0] === instructorBId
-          ? 'prof.b.drive@example.edu'
-          : 'prof.ada.drive@example.edu');
+      const available = listConnectedFor(instIds);
+      const target = options?.targetAccountEmail?.trim().toLowerCase();
+      const resolved = target
+        ? available.find((e) => e.email.toLowerCase() === target)
+        : available[0];
+      if (!resolved) {
+        return {
+          ok: false,
+          reason: 'NOT_CONNECTED',
+          message: 'Drive connection is disconnected.',
+        };
+      }
+      const activeEmail = resolved.email;
       if (fileId === 'file_prof_a_only_00142') {
         if (activeEmail !== 'prof.ada.drive@example.edu') {
           return {
@@ -419,11 +448,19 @@ try {
       };
     },
     downloadFile: async (instIds, fileId, options) => {
-      const activeEmail =
-        options?.targetAccountEmail ??
-        (instIds?.[0] === instructorBId
-          ? 'prof.b.drive@example.edu'
-          : 'prof.ada.drive@example.edu');
+      const available = listConnectedFor(instIds);
+      const target = options?.targetAccountEmail?.trim().toLowerCase();
+      const resolved = target
+        ? available.find((e) => e.email.toLowerCase() === target)
+        : available[0];
+      if (!resolved) {
+        return {
+          ok: false,
+          reason: 'NOT_CONNECTED',
+          message: 'Drive connection is disconnected.',
+        };
+      }
+      const activeEmail = resolved.email;
       if (fileId === 'file_prof_b_only_00205') {
         if (activeEmail !== 'prof.b.drive@example.edu') {
           return {
@@ -508,8 +545,71 @@ try {
 
   const server = app.getHttpServer();
   const basePath = `/api/v1/workspaces/${courseId}/assignments`;
+  const otherBasePath = `/api/v1/workspaces/${otherCourseId}/assignments`;
 
-  // 1. Instructor publishes assignment with timezone
+  // 0. Course without any connected Google Drive account cannot publish
+  const otherListEmpty = await request(server)
+    .get(otherBasePath)
+    .set('x-test-user', otherInstructorId)
+    .expect(200);
+  assert.deepEqual(otherListEmpty.body.data.availableDriveConnections, []);
+
+  await request(server)
+    .post(otherBasePath)
+    .set('x-test-user', otherInstructorId)
+    .send({
+      title: 'Blocked without Drive',
+      instructions: 'Should stay unpublished.',
+      dueAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      dueTimezone: 'America/New_York',
+    })
+    .expect(400);
+
+  const otherListAfter = await request(server)
+    .get(otherBasePath)
+    .set('x-test-user', otherInstructorId)
+    .expect(200);
+  assert.equal(otherListAfter.body.data.assignments.length, 0);
+
+  // Connect otherCourseId's instructor to verify cross-course Drive email is rejected in courseId
+  connectedEmails.set(otherInstructorId, 'prof.other.drive@example.edu');
+
+  // Mistyped or unmatched Drive email is rejected on publish
+  await request(server)
+    .post(basePath)
+    .set('x-test-user', instructorId)
+    .send({
+      title: 'Mistyped Drive',
+      instructions: 'Should reject typo.',
+      dueAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      dueTimezone: 'America/New_York',
+      driveAccountEmail: 'prof.ada.typo@example.edu',
+    })
+    .expect(400);
+
+  await request(server)
+    .post(basePath)
+    .set('x-test-user', instructorId)
+    .send({
+      title: 'Other Course Drive',
+      instructions: 'Should reject other course account.',
+      dueAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      dueTimezone: 'America/New_York',
+      driveAccountEmail: 'prof.other.drive@example.edu',
+    })
+    .expect(400);
+
+  // Course list exposes both verified connections for Course 1 (current user first)
+  const courseList = await request(server)
+    .get(basePath)
+    .set('x-test-user', instructorId)
+    .expect(200);
+  assert.deepEqual(
+    courseList.body.data.availableDriveConnections.map((c) => c.email),
+    ['prof.ada.drive@example.edu', 'prof.b.drive@example.edu'],
+  );
+
+  // 1. Instructor publishes assignment with timezone and canonical Drive email normalization
   const dueAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
   const createRes = await request(server)
     .post(basePath)
@@ -519,9 +619,14 @@ try {
       instructions: 'Submit <student-id>.pdf or <student-id>.zip.',
       dueAt,
       dueTimezone: 'America/New_York',
+      driveAccountEmail: 'PROF.ADA.DRIVE@EXAMPLE.EDU',
       idempotencyKey: 'hw1-key',
     })
     .expect(201);
+  assert.equal(
+    createRes.body.data.driveAccountEmail,
+    'prof.ada.drive@example.edu',
+  );
   const assignmentId = createRes.body.data.id;
 
   // 2. Reject folders & Google Docs links before inspection
@@ -736,8 +841,77 @@ try {
     .set('x-test-user', instructorId)
     .expect(200);
 
+  // 9. Disconnected or changed Drive account requires reconnection and blocks student sharing/submission
+  connectedEmails.set(instructorBId, null);
+
+  const disconnectedStudentDetail = await request(server)
+    .get(`${basePath}/${hw2Id}`)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  assert.equal(
+    disconnectedStudentDetail.body.data.driveConnectionStatus,
+    'RECONNECT_REQUIRED',
+  );
+  assert.equal(disconnectedStudentDetail.body.data.facultyDriveEmail, null);
+  assert.equal(
+    disconnectedStudentDetail.body.data.assignment.driveAccountEmail,
+    null,
+  );
+
+  const disconnectedInstDetail = await request(server)
+    .get(`${basePath}/${hw2Id}`)
+    .set('x-test-user', instructorId)
+    .expect(200);
+  assert.equal(
+    disconnectedInstDetail.body.data.driveConnectionStatus,
+    'RECONNECT_REQUIRED',
+  );
+  assert.equal(disconnectedInstDetail.body.data.facultyDriveEmail, null);
+
+  // Submitting while bound Drive account is disconnected is blocked with 409
+  await request(server)
+    .put(`${basePath}/${hw2Id}/submission`)
+    .set('x-test-user', sPdfId)
+    .send({
+      driveUrl: 'https://drive.google.com/file/d/file_prof_a_only_00142/view',
+    })
+    .expect(409);
+
+  // Downloading while disconnected fails cleanly rather than falling back to Instructor A
+  await request(server)
+    .get(`${basePath}/${hw2Id}/submissions/${sZipId}/download`)
+    .set('x-test-user', instructorId)
+    .expect(422);
+
+  // Changing to a different Google account still requires reconnection for HW2
+  connectedEmails.set(instructorBId, 'prof.b.changed@example.edu');
+  const changedInstDetail = await request(server)
+    .get(`${basePath}/${hw2Id}`)
+    .set('x-test-user', instructorId)
+    .expect(200);
+  assert.equal(
+    changedInstDetail.body.data.driveConnectionStatus,
+    'RECONNECT_REQUIRED',
+  );
+  assert.equal(changedInstDetail.body.data.facultyDriveEmail, null);
+
+  // Restoring the bound Google account returns HW2 to CONNECTED
+  connectedEmails.set(instructorBId, 'prof.b.drive@example.edu');
+  const restoredStudentDetail = await request(server)
+    .get(`${basePath}/${hw2Id}`)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  assert.equal(
+    restoredStudentDetail.body.data.driveConnectionStatus,
+    'CONNECTED',
+  );
+  assert.equal(
+    restoredStudentDetail.body.data.facultyDriveEmail,
+    'prof.b.drive@example.edu',
+  );
+
   console.log(
-    'Assignments integration passed: 7-student roster, leading-zero IDs, timestamp preservation, cross-course/student denials, recheck, multi-instructor binding, and ZIP archive verified.',
+    'Assignments integration passed: 7-student roster, leading-zero IDs, timestamp preservation, cross-course/student denials, recheck, multi-instructor binding, verified-connection publish guard, disconnect/change reconnect flow, and ZIP archive verified.',
   );
 } finally {
   if (app) await app.close();

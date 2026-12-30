@@ -16,6 +16,7 @@ import {
   assignmentsApi,
   fileStatusLabel,
   formatDeadlineWithTimezone,
+  resolveDrivePublishState,
   submissionStatusLabel,
   type AssignmentListData,
 } from "@/lib/assignments";
@@ -62,6 +63,18 @@ export function AssignmentsListPage() {
     try {
       const next = await assignmentsApi.list(workspaceId);
       setData(next);
+      if (next.availableDriveConnections?.length) {
+        const firstEmail = next.availableDriveConnections[0]!.email;
+        setDriveAccountEmail((prev) =>
+          next.availableDriveConnections!.some(
+            (c) => c.email.toLowerCase() === prev.trim().toLowerCase(),
+          )
+            ? prev
+            : firstEmail,
+        );
+      } else {
+        setDriveAccountEmail("");
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -90,6 +103,11 @@ export function AssignmentsListPage() {
       return;
     }
 
+    if (!publishDriveState.canPublish || !publishDriveState.selectedEmail) {
+      setSaveError("Connect Google Drive before publishing an assignment.");
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
     const idempotencyKey =
@@ -105,9 +123,7 @@ export function AssignmentsListPage() {
         instructions: instructions.trim(),
         dueAt: parsedDue.toISOString(),
         dueTimezone: dueTimezone.trim(),
-        ...(driveAccountEmail.trim()
-          ? { driveAccountEmail: driveAccountEmail.trim() }
-          : {}),
+        driveAccountEmail: publishDriveState.selectedEmail,
         idempotencyKey,
       });
       publishKeyRef.current = null;
@@ -161,6 +177,10 @@ export function AssignmentsListPage() {
 
   if (!data) return null;
   const roleLabel = getCourseRoleLabel(data.role, data.canManage);
+  const publishDriveState = resolveDrivePublishState(
+    data.availableDriveConnections,
+    driveAccountEmail,
+  );
   const timezoneOptions = COMMON_TIMEZONES.includes(dueTimezone)
     ? COMMON_TIMEZONES
     : [dueTimezone, ...COMMON_TIMEZONES];
@@ -319,22 +339,53 @@ export function AssignmentsListPage() {
                 htmlFor="assignment-drive-email"
                 className="mb-1.5 block text-xs font-medium text-surface-300"
               >
-                Faculty Google account for student sharing{" "}
-                <span className="font-normal text-surface-500">(optional)</span>
+                Verified Google Drive account for student sharing
               </label>
-              <input
-                id="assignment-drive-email"
-                type="email"
-                value={driveAccountEmail}
-                onChange={(e) => setDriveAccountEmail(e.target.value)}
-                placeholder="prof.ada@university.edu"
-                className="w-full rounded-lg border border-surface-700 bg-surface-950/70 px-3 py-2 text-sm text-surface-100 outline-none focus:border-primary-500"
-              />
+              {publishDriveState.requiresConnect ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+                >
+                  <span>
+                    No verified Google Drive connection is active for this
+                    course. Connect Google Drive before publishing.
+                  </span>
+                  <Link
+                    href="/dashboard/plugins"
+                    className="gold-accent inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold"
+                  >
+                    Connect Google Drive
+                  </Link>
+                </div>
+              ) : (
+                <>
+                  <select
+                    id="assignment-drive-email"
+                    value={publishDriveState.selectedEmail}
+                    onChange={(e) => setDriveAccountEmail(e.target.value)}
+                    className="w-full rounded-lg border border-surface-700 bg-surface-950/70 px-3 py-2 text-sm text-surface-100 outline-none focus:border-primary-500"
+                  >
+                    {(data.availableDriveConnections ?? []).map((conn) => (
+                      <option key={conn.userId} value={conn.email}>
+                        {conn.email} — {conn.displayName}
+                        {conn.isCurrentUser ? " (You)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-[11px] text-surface-400">
+                    Students will share private files with{" "}
+                    <strong className="text-surface-200">
+                      {publishDriveState.selectedEmail}
+                    </strong>
+                    .
+                  </p>
+                </>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || publishDriveState.requiresConnect}
                 className="gold-accent inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
               >
                 {saving && <Loader2 size={14} className="animate-spin" />}

@@ -164,7 +164,11 @@ export class PluginsService {
         .set({
           enabled,
           ...(isProvider(key)
-            ? { credentials: null, credentialsContext: null }
+            ? {
+                credentials: null,
+                credentialsContext: null,
+                ...(key === 'google-drive' ? { settings: {} } : {}),
+              }
             : {}),
           updatedAt: new Date(),
         })
@@ -304,6 +308,7 @@ export class PluginsService {
         .update(accountPlugins)
         .set({
           enabled: true,
+          ...(key === 'google-drive' ? { settings: {} } : {}),
           credentials: encryptTokens(
             tokens,
             this.encryptionKey(),

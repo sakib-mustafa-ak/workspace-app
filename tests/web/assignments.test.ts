@@ -4,6 +4,8 @@ import {
   fileStatusLabel,
   formatDeadlineWithTimezone,
   prevalidateDriveFileUrl,
+  resolveDrivePublishState,
+  resolveStudentSharingState,
   sanitizeFolderSegment,
   submissionStatusLabel,
   type RosterRow,
@@ -322,5 +324,59 @@ describe("Assignment submission web helpers & Save All", () => {
     expect(retryAttempt.saved).toBe(1);
     expect(retryAttempt.failed).toBe(0);
     expect(assignmentDir.files.get("00205.zip")).toEqual(zipBytes);
+  });
+
+  it("requires a verified Google connection to publish and blocks student sharing when disconnected", () => {
+    const emptyState = resolveDrivePublishState([], "");
+    expect(emptyState).toEqual({
+      canPublish: false,
+      requiresConnect: true,
+      selectedEmail: "",
+    });
+
+    const multi = resolveDrivePublishState(
+      [
+        {
+          userId: "inst-a",
+          email: "prof.a@example.edu",
+          displayName: "Prof. Ada",
+          isCurrentUser: true,
+        },
+        {
+          userId: "inst-b",
+          email: "prof.b@example.edu",
+          displayName: "Prof. Ben",
+          isCurrentUser: false,
+        },
+      ],
+      "unmatched.typo@example.edu",
+    );
+    expect(multi).toEqual({
+      canPublish: true,
+      requiresConnect: false,
+      selectedEmail: "prof.a@example.edu",
+    });
+
+    expect(
+      resolveStudentSharingState({
+        driveConnectionStatus: "RECONNECT_REQUIRED",
+        facultyDriveEmail: "stale@example.edu",
+      }),
+    ).toEqual({
+      canShareAndSubmit: false,
+      sharingEmail: null,
+      requiresReconnect: true,
+    });
+
+    expect(
+      resolveStudentSharingState({
+        driveConnectionStatus: "CONNECTED",
+        facultyDriveEmail: "prof.b@example.edu",
+      }),
+    ).toEqual({
+      canShareAndSubmit: true,
+      sharingEmail: "prof.b@example.edu",
+      requiresReconnect: false,
+    });
   });
 });

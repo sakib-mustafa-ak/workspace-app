@@ -220,6 +220,18 @@ describe('Assignment Drive link, file validation, and ZIP archive helpers', () =
     try {
       const client = new GoogleDriveClient(fakeDb, fakeConfig, fakeProviders);
 
+      // Lists connected accounts in instructorUserIds priority order
+      expect(await client.listConnectedAccounts([adminId, ownerId])).toEqual([
+        { userId: adminId, email: 'prof.b@example.edu' },
+        { userId: ownerId, email: 'prof.a@example.edu' },
+      ]);
+      expect(
+        await client.listConnectedAccounts([ownerId, 'inst-missing', adminId]),
+      ).toEqual([
+        { userId: ownerId, email: 'prof.a@example.edu' },
+        { userId: adminId, email: 'prof.b@example.edu' },
+      ]);
+
       // Without targetAccountEmail, follows instructorUserIds priority order
       expect(await client.getConnectedAccountEmail([adminId, ownerId])).toBe(
         'prof.b@example.edu',

@@ -41,8 +41,16 @@ export interface DriveLookupOptions {
   targetAccountEmail?: string | null;
 }
 
+export interface VerifiedDriveAccount {
+  userId: string;
+  email: string;
+}
+
 export interface AssignmentDriveClient {
   isOAuthConfigured(): boolean;
+  listConnectedAccounts(
+    instructorUserIds: string[],
+  ): Promise<VerifiedDriveAccount[]>;
   getConnectedAccountEmail(
     instructorUserIds: string[],
     options?: DriveLookupOptions,
@@ -72,13 +80,16 @@ export class GoogleDriveClient implements AssignmentDriveClient {
     return this.providers.ready('google-drive');
   }
 
-  private async resolveInstructorAccount(
-    instructorUserIds: string[],
-    targetAccountEmail?: string | null,
-  ): Promise<{ accessToken: string; accountEmail: string | null } | null> {
-    if (instructorUserIds.length === 0) return null;
+  private async resolveAuthorizedRows(instructorUserIds: string[]): Promise<
+    {
+      userId: string;
+      accessToken: string;
+      accountEmail: string;
+    }[]
+  > {
+    if (instructorUserIds.length === 0) return [];
     const encryptionKey = this.config.get<string>('plugins.encryptionKey');
-    if (!encryptionKey) return null;
+    if (!encryptionKey) return [];
 
     const rows = await this.db
       .select({
@@ -106,7 +117,11 @@ export class GoogleDriveClient implements AssignmentDriveClient {
         (priority.get(b.userId) ?? Number.MAX_SAFE_INTEGER),
     );
 
-    const normalizedTarget = targetAccountEmail?.trim().toLowerCase() || null;
+    const resolved: {
+      userId: string;
+      accessToken: string;
+      accountEmail: string;
+    }[] = [];
 
     for (const row of orderedRows) {
       if (!row.credentials) continue;
@@ -135,15 +150,49 @@ export class GoogleDriveClient implements AssignmentDriveClient {
 
       if (!accessToken) continue;
       const accountEmail = await this.resolveAccountEmail(row, accessToken);
-      if (normalizedTarget) {
-        if (accountEmail?.trim().toLowerCase() === normalizedTarget) {
-          return { accessToken, accountEmail };
-        }
-        continue;
-      }
-      return { accessToken, accountEmail };
+      if (!accountEmail) continue;
+      resolved.push({
+        userId: row.userId,
+        accessToken,
+        accountEmail,
+      });
     }
-    return null;
+
+    return resolved;
+  }
+
+  private async resolveInstructorAccount(
+    instructorUserIds: string[],
+    targetAccountEmail?: string | null,
+  ): Promise<{ accessToken: string; accountEmail: string } | null> {
+    const authorized = await this.resolveAuthorizedRows(instructorUserIds);
+    if (authorized.length === 0) return null;
+
+    const normalizedTarget = targetAccountEmail?.trim().toLowerCase() || null;
+    if (normalizedTarget) {
+      const matched = authorized.find(
+        (entry) => entry.accountEmail.trim().toLowerCase() === normalizedTarget,
+      );
+      return matched
+        ? {
+            accessToken: matched.accessToken,
+            accountEmail: matched.accountEmail,
+          }
+        : null;
+    }
+
+    const first = authorized[0];
+    return { accessToken: first.accessToken, accountEmail: first.accountEmail };
+  }
+
+  async listConnectedAccounts(
+    instructorUserIds: string[],
+  ): Promise<VerifiedDriveAccount[]> {
+    const authorized = await this.resolveAuthorizedRows(instructorUserIds);
+    return authorized.map((entry) => ({
+      userId: entry.userId,
+      email: entry.accountEmail,
+    }));
   }
 
   private async resolveAccountEmail(

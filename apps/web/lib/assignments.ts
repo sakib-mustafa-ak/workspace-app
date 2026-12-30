@@ -24,10 +24,21 @@ export interface AssignmentSummary {
   myFileStatus?: AssignmentFileStatus | null;
 }
 
+export type DriveConnectionStatus = "CONNECTED" | "RECONNECT_REQUIRED";
+
+export interface VerifiedDriveConnection {
+  userId: string;
+  email: string;
+  displayName: string;
+  isCurrentUser: boolean;
+}
+
 export interface AssignmentListData {
   course: { id: string; name: string; slug: string };
   role: string;
   canManage: boolean;
+  driveOAuthConfigured?: boolean;
+  availableDriveConnections?: VerifiedDriveConnection[];
   myStudentId: string | null;
   assignments: AssignmentSummary[];
 }
@@ -68,10 +79,52 @@ export interface AssignmentDetailData {
   role: string;
   canManage: boolean;
   driveOAuthConfigured: boolean;
+  driveConnectionStatus: DriveConnectionStatus;
   facultyDriveEmail: string | null;
   myStudentId: string | null;
   mySubmission: SubmissionView | null;
   roster?: RosterRow[];
+}
+
+export function resolveDrivePublishState(
+  connections: VerifiedDriveConnection[] | undefined,
+  selectedEmail: string,
+): {
+  canPublish: boolean;
+  requiresConnect: boolean;
+  selectedEmail: string;
+} {
+  const list = connections ?? [];
+  if (list.length === 0) {
+    return { canPublish: false, requiresConnect: true, selectedEmail: "" };
+  }
+  const trimmed = selectedEmail.trim().toLowerCase();
+  const matched =
+    list.find((c) => c.email.toLowerCase() === trimmed) ?? list[0]!;
+  return {
+    canPublish: true,
+    requiresConnect: false,
+    selectedEmail: matched.email,
+  };
+}
+
+export function resolveStudentSharingState(
+  detail: Pick<
+    AssignmentDetailData,
+    "driveConnectionStatus" | "facultyDriveEmail"
+  >,
+): {
+  canShareAndSubmit: boolean;
+  sharingEmail: string | null;
+  requiresReconnect: boolean;
+} {
+  const email = detail.facultyDriveEmail?.trim() || null;
+  const connected = detail.driveConnectionStatus === "CONNECTED" && Boolean(email);
+  return {
+    canShareAndSubmit: connected,
+    sharingEmail: connected ? email : null,
+    requiresReconnect: !connected,
+  };
 }
 
 export type DownloadSummary = {

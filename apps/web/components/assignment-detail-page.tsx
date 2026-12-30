@@ -22,6 +22,7 @@ import {
   formatDeadlineWithTimezone,
   formatTimestampWithTimezone,
   prevalidateDriveFileUrl,
+  resolveStudentSharingState,
   submissionStatusLabel,
   type AssignmentDetailData,
   type AssignmentFileStatus,
@@ -307,8 +308,7 @@ export function AssignmentDetailPage() {
 
   if (!data) return null;
   const roleLabel = getCourseRoleLabel(data.role, data.canManage);
-  const facultyEmail =
-    data.facultyDriveEmail ?? "your instructor's Google account";
+  const studentSharing = resolveStudentSharingState(data);
 
   return (
     <div className="mx-auto w-full max-w-5xl min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6">
@@ -383,11 +383,24 @@ export function AssignmentDetailPage() {
               </code>
               .
             </p>
-            <p className="mt-2 text-xs leading-relaxed text-surface-400">
-              Share your private file directly with{" "}
-              <strong className="text-surface-200">{facultyEmail}</strong>{" "}
-              (Viewer with download enabled). Do not use “Anyone with the link.”
-            </p>
+            {studentSharing.canShareAndSubmit && studentSharing.sharingEmail ? (
+              <p className="mt-2 text-xs leading-relaxed text-surface-400">
+                Share your private file directly with{" "}
+                <strong className="text-surface-200">
+                  {studentSharing.sharingEmail}
+                </strong>{" "}
+                (Viewer with download enabled). Do not use “Anyone with the
+                link.”
+              </p>
+            ) : (
+              <div
+                role="alert"
+                className="mt-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200"
+              >
+                Your instructor must reconnect Google Drive before students can
+                share and submit files for this assignment.
+              </div>
+            )}
 
             <form
               noValidate
@@ -422,7 +435,11 @@ export function AssignmentDetailPage() {
 
               <button
                 type="submit"
-                disabled={submitting || !data.myStudentId}
+                disabled={
+                  submitting ||
+                  !data.myStudentId ||
+                  studentSharing.requiresReconnect
+                }
                 className="gold-accent inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
               >
                 {submitting && <Loader2 size={14} className="animate-spin" />}
@@ -531,6 +548,28 @@ export function AssignmentDetailPage() {
             </div>
           )}
 
+          {data.driveConnectionStatus !== "CONNECTED" && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+            >
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert size={15} className="mt-0.5 shrink-0" />
+                <span>
+                  The Google Drive connection for this assignment changed or was
+                  removed. Reconnect Google Drive before directing students to
+                  share files.
+                </span>
+              </div>
+              <Link
+                href="/dashboard/plugins"
+                className="gold-accent inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold"
+              >
+                Connect Google Drive
+              </Link>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-surface-800 bg-surface-900/60 p-4">
             <div>
               <h2 className="text-sm font-semibold text-surface-100">
@@ -543,13 +582,26 @@ export function AssignmentDetailPage() {
                 </code>
                 . Existing files are never overwritten.
               </p>
+              {data.driveConnectionStatus === "CONNECTED" &&
+                data.facultyDriveEmail && (
+                  <p className="mt-1 text-xs text-surface-300">
+                    Connected Drive account:{" "}
+                    <strong className="text-warm-300">
+                      {data.facultyDriveEmail}
+                    </strong>
+                  </p>
+                )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               {canPickDirectory && (
                 <button
                   type="button"
-                  disabled={savingAll || downloadingZip}
+                  disabled={
+                    savingAll ||
+                    downloadingZip ||
+                    data.driveConnectionStatus !== "CONNECTED"
+                  }
                   onClick={() => void handleSaveAll()}
                   className="gold-accent inline-flex min-h-10 items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
                 >
@@ -563,7 +615,11 @@ export function AssignmentDetailPage() {
               )}
               <button
                 type="button"
-                disabled={downloadingZip || savingAll}
+                disabled={
+                  downloadingZip ||
+                  savingAll ||
+                  data.driveConnectionStatus !== "CONNECTED"
+                }
                 onClick={() => void handleDownloadZip()}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-surface-700 bg-surface-900 px-3.5 py-2 text-xs font-medium text-surface-200 hover:bg-surface-800 disabled:opacity-50"
               >

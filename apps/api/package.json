@@ -25,6 +25,7 @@
     "test:events": "node scripts/check-events.mjs",
     "test:membership-auth": "node scripts/check-workspace-membership-auth.mjs",
     "test:classwork": "node scripts/check-classwork.mjs",
+    "test:assignments": "node scripts/check-assignments.mjs",
     "test:plugins": "node scripts/check-plugins.mjs",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",

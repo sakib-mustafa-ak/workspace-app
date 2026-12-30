@@ -53,6 +53,7 @@ const mockMembership: WorkspaceMemberRow = {
   joinedAt: new Date(),
   deletedAt: null,
   invitationId: null,
+  studentId: null,
   createdAt: new Date(),
   updatedAt: new Date(),
 };

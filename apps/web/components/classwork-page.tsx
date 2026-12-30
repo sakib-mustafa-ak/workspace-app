@@ -14,6 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
+import { CourseSectionTabs } from "@/components/course-section-tabs";
 import { PrimaryModeNav } from "@/components/primary-mode-nav";
 import {
   classworkApi,
@@ -453,13 +454,16 @@ export function ClassworkPage() {
     <div className="mx-auto w-full max-w-3xl min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <PrimaryModeNav active="courses" />
-        <Link
-          href="/courses"
-          className="inline-flex items-center gap-1.5 text-xs text-surface-400 hover:text-surface-200 focus-visible:outline-2 focus-visible:outline-primary-400"
-        >
-          <ArrowLeft size={13} aria-hidden="true" />
-          Back to Courses
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <CourseSectionTabs workspaceId={workspaceId} active="classwork" />
+          <Link
+            href="/courses"
+            className="inline-flex items-center gap-1.5 text-xs text-surface-400 hover:text-surface-200 focus-visible:outline-2 focus-visible:outline-primary-400"
+          >
+            <ArrowLeft size={13} aria-hidden="true" />
+            Back to Courses
+          </Link>
+        </div>
       </div>
 
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-surface-800 pb-5">

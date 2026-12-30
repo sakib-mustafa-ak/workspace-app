@@ -13,6 +13,7 @@ export interface DirectoryHandleLike {
     name: string,
     options?: { create?: boolean },
   ): Promise<FileHandleLike>;
+  removeEntry?(name: string): Promise<void>;
 }
 
 export interface FileHandleLike {
@@ -22,6 +23,7 @@ export interface FileHandleLike {
 export interface WritableFileStreamLike {
   write(data: Uint8Array | BufferSource): Promise<void>;
   close(): Promise<void>;
+  abort?(): Promise<void>;
 }
 
 export type SaveAllAffectedRow = {
@@ -75,13 +77,13 @@ function expectedExtensionFromRow(row: RosterRow): "pdf" | "zip" | null {
   return null;
 }
 
-async function fileExistsInDirectory(
+async function checkFileExistsInDirectory(
   dir: DirectoryHandleLike,
   filename: string,
-): Promise<boolean> {
+): Promise<"exists" | "not_found"> {
   try {
     await dir.getFileHandle(filename, { create: false });
-    return true;
+    return "exists";
   } catch (err) {
     if (
       err &&
@@ -89,9 +91,9 @@ async function fileExistsInDirectory(
       "name" in err &&
       (err as { name: string }).name === "NotFoundError"
     ) {
-      return false;
+      return "not_found";
     }
-    return false;
+    throw err;
   }
 }
 
@@ -159,25 +161,25 @@ export async function saveAllSubmissionsToDirectory(options: {
     const row = submittedRows[i]!;
     options.onProgress?.(i + 1, submittedRows.length, row.displayName);
 
-    // Check expected target filename first so we never overwrite an existing file on disk.
-    const ext = expectedExtensionFromRow(row);
-    if (row.studentId && ext) {
-      const candidateName = `${row.studentId}.${ext}`;
-      if (await fileExistsInDirectory(assignmentDir, candidateName)) {
-        result.alreadyExists += 1;
-        result.affectedRows.push({
-          studentId: row.studentId,
-          displayName: row.displayName,
-          outcome: "already_exists",
-          detail: `${candidateName} already exists in the chosen folder (preserved).`,
-        });
-        continue;
-      }
-    }
-
     try {
+      // Check expected target filename first so we never overwrite an existing file on disk.
+      const ext = expectedExtensionFromRow(row);
+      if (row.studentId && ext) {
+        const candidateName = `${row.studentId}.${ext}`;
+        if ((await checkFileExistsInDirectory(assignmentDir, candidateName)) === "exists") {
+          result.alreadyExists += 1;
+          result.affectedRows.push({
+            studentId: row.studentId,
+            displayName: row.displayName,
+            outcome: "already_exists",
+            detail: `${candidateName} already exists in the chosen folder (preserved).`,
+          });
+          continue;
+        }
+      }
+
       const { bytes, filename } = await options.downloadFile(row.studentUserId);
-      if (await fileExistsInDirectory(assignmentDir, filename)) {
+      if ((await checkFileExistsInDirectory(assignmentDir, filename)) === "exists") {
         result.alreadyExists += 1;
         result.affectedRows.push({
           studentId: row.studentId,
@@ -192,8 +194,14 @@ export async function saveAllSubmissionsToDirectory(options: {
         create: true,
       });
       const writable = await fileHandle.createWritable();
-      await writable.write(bytes);
-      await writable.close();
+      try {
+        await writable.write(bytes);
+        await writable.close();
+      } catch (writeErr) {
+        await writable.abort?.().catch(() => undefined);
+        await assignmentDir.removeEntry?.(filename).catch(() => undefined);
+        throw writeErr;
+      }
       result.saved += 1;
     } catch (err) {
       const code = err instanceof ApiError ? err.code : undefined;

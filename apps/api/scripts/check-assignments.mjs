@@ -62,6 +62,7 @@ try {
 
   const now = new Date();
   const instructorId = randomUUID();
+  const instructorBId = randomUUID();
   const otherInstructorId = randomUUID();
   const courseId = randomUUID();
   const otherCourseId = randomUUID();
@@ -80,6 +81,13 @@ try {
       id: instructorId,
       email: 'instructor@example.test',
       displayName: 'Prof. Ada Lovelace',
+      passwordHash: 'x',
+      emailVerifiedAt: now,
+    },
+    {
+      id: instructorBId,
+      email: 'instructor-b@example.test',
+      displayName: 'Prof. Ben',
       passwordHash: 'x',
       emailVerifiedAt: now,
     },
@@ -170,6 +178,14 @@ try {
       deletedAt: null,
     },
     {
+      workspaceId: courseId,
+      userId: instructorBId,
+      role: 'ADMIN',
+      status: 'ACTIVE',
+      joinedAt: now,
+      deletedAt: null,
+    },
+    {
       workspaceId: otherCourseId,
       userId: otherInstructorId,
       role: 'OWNER',
@@ -245,8 +261,58 @@ try {
   let privateFileAccessible = false;
   const fakeDrive = {
     isOAuthConfigured: () => true,
-    getConnectedAccountEmail: async () => 'prof.ada.drive@example.edu',
-    inspectFile: async (_instIds, fileId) => {
+    getConnectedAccountEmail: async (instIds, options) => {
+      if (options?.targetAccountEmail) return options.targetAccountEmail;
+      return instIds?.[0] === instructorBId
+        ? 'prof.b.drive@example.edu'
+        : 'prof.ada.drive@example.edu';
+    },
+    inspectFile: async (instIds, fileId, options) => {
+      const activeEmail =
+        options?.targetAccountEmail ??
+        (instIds?.[0] === instructorBId
+          ? 'prof.b.drive@example.edu'
+          : 'prof.ada.drive@example.edu');
+      if (fileId === 'file_prof_a_only_00142') {
+        if (activeEmail !== 'prof.ada.drive@example.edu') {
+          return {
+            ok: false,
+            reason: 'NEEDS_ACCESS',
+            message: 'File is only shared with prof.ada.drive@example.edu.',
+          };
+        }
+        return {
+          ok: true,
+          metadata: {
+            id: fileId,
+            name: '00142.pdf',
+            mimeType: 'application/pdf',
+            size: VALID_PDF.length,
+            canDownload: true,
+            trashed: false,
+          },
+        };
+      }
+      if (fileId === 'file_prof_b_only_00205') {
+        if (activeEmail !== 'prof.b.drive@example.edu') {
+          return {
+            ok: false,
+            reason: 'NEEDS_ACCESS',
+            message: 'File is only shared with prof.b.drive@example.edu.',
+          };
+        }
+        return {
+          ok: true,
+          metadata: {
+            id: fileId,
+            name: '00205.zip',
+            mimeType: 'application/zip',
+            size: VALID_ZIP.length,
+            canDownload: true,
+            trashed: false,
+          },
+        };
+      }
       if (fileId === 'file_pdf_00142_ok') {
         return {
           ok: true,
@@ -352,7 +418,22 @@ try {
         message: 'Unknown file',
       };
     },
-    downloadFile: async (_instIds, fileId) => {
+    downloadFile: async (instIds, fileId, options) => {
+      const activeEmail =
+        options?.targetAccountEmail ??
+        (instIds?.[0] === instructorBId
+          ? 'prof.b.drive@example.edu'
+          : 'prof.ada.drive@example.edu');
+      if (fileId === 'file_prof_b_only_00205') {
+        if (activeEmail !== 'prof.b.drive@example.edu') {
+          return {
+            ok: false,
+            reason: 'NEEDS_ACCESS',
+            message: 'Download attempted with wrong instructor account.',
+          };
+        }
+        return { ok: true, buffer: VALID_ZIP };
+      }
       if (fileId === 'file_zip_00205_ok') {
         return { ok: true, buffer: VALID_ZIP };
       }
@@ -607,8 +688,56 @@ try {
   );
   assert.ok(origPrivSubmittedAt);
 
+  // 8. Multi-instructor binding: assignment published by Instructor B binds to prof.b.drive@example.edu
+  const hw2Res = await request(server)
+    .post(basePath)
+    .set('x-test-user', instructorBId)
+    .send({
+      title: 'Homework 2: Instructor B Drive',
+      instructions: 'Share with Instructor B.',
+      dueAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      dueTimezone: 'America/New_York',
+    })
+    .expect(201);
+  const hw2Id = hw2Res.body.data.id;
+  assert.equal(hw2Res.body.data.driveAccountEmail, 'prof.b.drive@example.edu');
+
+  const hw2StudentDetail = await request(server)
+    .get(`${basePath}/${hw2Id}`)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  assert.equal(
+    hw2StudentDetail.body.data.facultyDriveEmail,
+    'prof.b.drive@example.edu',
+  );
+
+  // File shared only with Instructor A is rejected as NEEDS_ACCESS
+  const sharedOnlyA = await request(server)
+    .put(`${basePath}/${hw2Id}/submission`)
+    .set('x-test-user', sPdfId)
+    .send({
+      driveUrl: 'https://drive.google.com/file/d/file_prof_a_only_00142/view',
+    })
+    .expect(200);
+  assert.equal(sharedOnlyA.body.data.fileStatus, 'NEEDS_ACCESS');
+
+  // File shared with Instructor B is accepted and downloadable via Instructor B
+  const sharedWithB = await request(server)
+    .put(`${basePath}/${hw2Id}/submission`)
+    .set('x-test-user', sZipId)
+    .send({
+      driveUrl: 'https://drive.google.com/file/d/file_prof_b_only_00205/view',
+    })
+    .expect(200);
+  assert.equal(sharedWithB.body.data.fileStatus, 'READY');
+
+  await request(server)
+    .get(`${basePath}/${hw2Id}/submissions/${sZipId}/download`)
+    .set('x-test-user', instructorId)
+    .expect(200);
+
   console.log(
-    'Assignments integration passed: 7-student roster, leading-zero IDs, timestamp preservation, cross-course/student denials, recheck, and ZIP archive verified.',
+    'Assignments integration passed: 7-student roster, leading-zero IDs, timestamp preservation, cross-course/student denials, recheck, multi-instructor binding, and ZIP archive verified.',
   );
 } finally {
   if (app) await app.close();

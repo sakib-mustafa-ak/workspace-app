@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import {
   and,
+  asc,
   assignmentSubmissions,
   courseAssignments,
   DATABASE,
@@ -258,7 +259,7 @@ export class AssignmentsService {
       dto.idempotencyKey,
     );
 
-    const instructorIds = await this.listInstructorUserIds(workspaceId);
+    const instructorIds = await this.listInstructorUserIds(workspaceId, userId);
     const driveAccountEmail =
       dto.driveAccountEmail?.trim() ||
       (await this.driveClient.getConnectedAccountEmail(instructorIds)) ||
@@ -318,11 +319,14 @@ export class AssignmentsService {
     const assignment = await this.requireAssignment(workspaceId, assignmentId);
     const canManage = isLecturerRole(membership.role);
 
-    const instructorIds = await this.listInstructorUserIds(workspaceId);
-    const connectedEmail =
-      await this.driveClient.getConnectedAccountEmail(instructorIds);
+    const instructorIds = await this.listInstructorUserIds(
+      workspaceId,
+      assignment.authorId,
+    );
     const facultyDriveEmail =
-      assignment.driveAccountEmail ?? connectedEmail ?? null;
+      assignment.driveAccountEmail ??
+      (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
+      null;
 
     if (!canManage) {
       const [mine] = await this.db
@@ -429,7 +433,10 @@ export class AssignmentsService {
       dto.driveUrl ?? '',
     );
 
-    const instructorIds = await this.listInstructorUserIds(workspaceId);
+    const instructorIds = await this.listInstructorUserIds(
+      workspaceId,
+      assignment.authorId,
+    );
     const facultyDriveEmail =
       assignment.driveAccountEmail ??
       (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
@@ -549,7 +556,10 @@ export class AssignmentsService {
       throw new NotFoundException('No submission found for this student.');
     }
 
-    const instructorIds = await this.listInstructorUserIds(workspaceId);
+    const instructorIds = await this.listInstructorUserIds(
+      workspaceId,
+      assignment.authorId,
+    );
     const facultyDriveEmail =
       assignment.driveAccountEmail ??
       (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
@@ -618,7 +628,10 @@ export class AssignmentsService {
       throw new NotFoundException('No submission found for this student.');
     }
 
-    const instructorIds = await this.listInstructorUserIds(workspaceId);
+    const instructorIds = await this.listInstructorUserIds(
+      workspaceId,
+      assignment.authorId,
+    );
     const facultyDriveEmail =
       assignment.driveAccountEmail ??
       (await this.driveClient.getConnectedAccountEmail(instructorIds)) ??
@@ -657,6 +670,7 @@ export class AssignmentsService {
     const downloaded = await this.driveClient.downloadFile(
       instructorIds,
       submission.driveFileId,
+      { targetAccountEmail: facultyDriveEmail },
     );
     if (!downloaded.ok) {
       const nextStatus: AssignmentFileStatus =
@@ -799,7 +813,9 @@ export class AssignmentsService {
     driveFileSize: number | null;
     extension: 'pdf' | 'zip' | null;
   }> {
-    const outcome = await this.driveClient.inspectFile(instructorIds, fileId);
+    const outcome = await this.driveClient.inspectFile(instructorIds, fileId, {
+      targetAccountEmail: facultyDriveEmail,
+    });
     if (!outcome.ok) {
       return {
         fileStatus:
@@ -932,9 +948,16 @@ export class AssignmentsService {
       );
   }
 
-  private async listInstructorUserIds(workspaceId: string): Promise<string[]> {
+  private async listInstructorUserIds(
+    workspaceId: string,
+    preferredUserId?: string,
+  ): Promise<string[]> {
     const rows = await this.db
-      .select({ userId: workspaceMembers.userId })
+      .select({
+        userId: workspaceMembers.userId,
+        role: workspaceMembers.role,
+        createdAt: workspaceMembers.createdAt,
+      })
       .from(workspaceMembers)
       .where(
         and(
@@ -943,7 +966,15 @@ export class AssignmentsService {
           inArray(workspaceMembers.role, ['OWNER', 'ADMIN']),
           isNull(workspaceMembers.deletedAt),
         ),
-      );
-    return rows.map((r) => r.userId);
+      )
+      .orderBy(asc(workspaceMembers.createdAt), asc(workspaceMembers.userId));
+
+    const rank = (row: { userId: string; role: string }) => {
+      if (preferredUserId && row.userId === preferredUserId) return 0;
+      if (row.role === 'OWNER') return 1;
+      return 2;
+    };
+
+    return [...rows].sort((a, b) => rank(a) - rank(b)).map((r) => r.userId);
   }
 }

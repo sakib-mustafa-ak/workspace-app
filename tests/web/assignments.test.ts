@@ -18,6 +18,10 @@ import {
 class MemoryDirectoryHandle implements DirectoryHandleLike {
   readonly dirs = new Map<string, MemoryDirectoryHandle>();
   readonly files = new Map<string, Uint8Array>();
+  readonly lookupErrors = new Map<string, Error>();
+  readonly failWriteOnce = new Set<string>();
+  createCalls: string[] = [];
+  abortedFiles: string[] = [];
 
   async getDirectoryHandle(
     name: string,
@@ -39,6 +43,12 @@ class MemoryDirectoryHandle implements DirectoryHandleLike {
     name: string,
     opts?: { create?: boolean },
   ): Promise<FileHandleLike> {
+    if (!opts?.create) {
+      const forcedErr = this.lookupErrors.get(name);
+      if (forcedErr) throw forcedErr;
+    } else {
+      this.createCalls.push(name);
+    }
     const existing = this.files.get(name);
     if (!opts?.create && !existing) {
       const err = new Error("Not found");
@@ -50,6 +60,11 @@ class MemoryDirectoryHandle implements DirectoryHandleLike {
         let written = new Uint8Array(0);
         return {
           write: async (data: Uint8Array | BufferSource) => {
+            if (this.failWriteOnce.has(name)) {
+              this.failWriteOnce.delete(name);
+              this.files.set(name, new Uint8Array([0x00]));
+              throw new Error("Simulated disk write interruption");
+            }
             written =
               data instanceof Uint8Array
                 ? new Uint8Array(data)
@@ -58,9 +73,16 @@ class MemoryDirectoryHandle implements DirectoryHandleLike {
           close: async () => {
             this.files.set(name, written);
           },
+          abort: async () => {
+            this.abortedFiles.push(name);
+          },
         };
       },
     };
+  }
+
+  async removeEntry(name: string): Promise<void> {
+    this.files.delete(name);
   }
 }
 
@@ -212,5 +234,93 @@ describe("Assignment submission web helpers & Save All", () => {
     expect(formatSaveAllSummary(second)).toBe(
       "0 saved · 1 need access · 2 already exist",
     );
+  });
+
+  it("preserves existing files when disk lookup fails and cleans up interrupted writes for retry", async () => {
+    const root = new MemoryDirectoryHandle();
+    const courseDir = (await root.getDirectoryHandle("CS 101", {
+      create: true,
+    })) as MemoryDirectoryHandle;
+    const assignmentDir = (await courseDir.getDirectoryHandle("HW 1", {
+      create: true,
+    })) as MemoryDirectoryHandle;
+
+    const existingOriginal = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x99]);
+    assignmentDir.files.set("00142.pdf", existingOriginal);
+    const permErr = new Error("Permission denied");
+    permErr.name = "NotAllowedError";
+    assignmentDir.lookupErrors.set("00142.pdf", permErr);
+
+    assignmentDir.failWriteOnce.add("00205.zip");
+
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+    const roster: RosterRow[] = [
+      {
+        studentUserId: "u1",
+        studentId: "00142",
+        displayName: "Alice",
+        email: "a@example.test",
+        submissionStatus: "ON_TIME",
+        fileStatus: "READY",
+        fileStatusDetail: null,
+        submittedAt: "2026-12-30T10:00:00.000Z",
+        replacedAt: null,
+        driveUrl: "https://drive.google.com/file/d/f1/view",
+        driveFileName: "00142.pdf",
+        lastCheckedAt: "2026-12-30T10:00:00.000Z",
+      },
+      {
+        studentUserId: "u2",
+        studentId: "00205",
+        displayName: "Bob",
+        email: "b@example.test",
+        submissionStatus: "ON_TIME",
+        fileStatus: "READY",
+        fileStatusDetail: null,
+        submittedAt: "2026-12-30T10:05:00.000Z",
+        replacedAt: null,
+        driveUrl: "https://drive.google.com/file/d/f2/view",
+        driveFileName: "00205.zip",
+        lastCheckedAt: "2026-12-30T10:05:00.000Z",
+      },
+    ];
+
+    const downloadFile = async (uid: string) => {
+      if (uid === "u1") {
+        return {
+          bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]),
+          filename: "00142.pdf",
+        };
+      }
+      return { bytes: zipBytes, filename: "00205.zip" };
+    };
+
+    const firstAttempt = await saveAllSubmissionsToDirectory({
+      pickDirectory: async () => root,
+      courseName: "CS 101",
+      assignmentTitle: "HW 1",
+      roster,
+      downloadFile,
+    });
+    expect(firstAttempt.saved).toBe(0);
+    expect(firstAttempt.failed).toBe(2);
+    expect(assignmentDir.createCalls).not.toContain("00142.pdf");
+    expect(assignmentDir.files.get("00142.pdf")).toEqual(existingOriginal);
+    expect(assignmentDir.abortedFiles).toContain("00205.zip");
+    expect(assignmentDir.files.has("00205.zip")).toBe(false);
+
+    // Retry succeeds for 00205.zip once the incomplete placeholder was removed
+    assignmentDir.lookupErrors.delete("00142.pdf");
+    const retryAttempt = await saveAllSubmissionsToDirectory({
+      pickDirectory: async () => root,
+      courseName: "CS 101",
+      assignmentTitle: "HW 1",
+      roster,
+      downloadFile,
+    });
+    expect(retryAttempt.alreadyExists).toBe(1);
+    expect(retryAttempt.saved).toBe(1);
+    expect(retryAttempt.failed).toBe(0);
+    expect(assignmentDir.files.get("00205.zip")).toEqual(zipBytes);
   });
 });

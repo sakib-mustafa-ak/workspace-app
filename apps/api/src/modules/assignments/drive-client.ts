@@ -37,16 +37,25 @@ export type DriveDownloadOutcome =
       message: string;
     };
 
+export interface DriveLookupOptions {
+  targetAccountEmail?: string | null;
+}
+
 export interface AssignmentDriveClient {
   isOAuthConfigured(): boolean;
-  getConnectedAccountEmail(instructorUserIds: string[]): Promise<string | null>;
+  getConnectedAccountEmail(
+    instructorUserIds: string[],
+    options?: DriveLookupOptions,
+  ): Promise<string | null>;
   inspectFile(
     instructorUserIds: string[],
     fileId: string,
+    options?: DriveLookupOptions,
   ): Promise<DriveInspectOutcome>;
   downloadFile(
     instructorUserIds: string[],
     fileId: string,
+    options?: DriveLookupOptions,
   ): Promise<DriveDownloadOutcome>;
 }
 
@@ -63,9 +72,10 @@ export class GoogleDriveClient implements AssignmentDriveClient {
     return this.providers.ready('google-drive');
   }
 
-  private async resolveInstructorAccessToken(
+  private async resolveInstructorAccount(
     instructorUserIds: string[],
-  ): Promise<string | null> {
+    targetAccountEmail?: string | null,
+  ): Promise<{ accessToken: string; accountEmail: string | null } | null> {
     if (instructorUserIds.length === 0) return null;
     const encryptionKey = this.config.get<string>('plugins.encryptionKey');
     if (!encryptionKey) return null;
@@ -75,6 +85,7 @@ export class GoogleDriveClient implements AssignmentDriveClient {
         id: accountPlugins.id,
         userId: accountPlugins.userId,
         credentials: accountPlugins.credentials,
+        settings: accountPlugins.settings,
       })
       .from(accountPlugins)
       .where(
@@ -86,9 +97,21 @@ export class GoogleDriveClient implements AssignmentDriveClient {
         ),
       );
 
-    for (const row of rows) {
+    const priority = new Map(
+      instructorUserIds.map((userId, index) => [userId, index]),
+    );
+    const orderedRows = [...rows].sort(
+      (a, b) =>
+        (priority.get(a.userId) ?? Number.MAX_SAFE_INTEGER) -
+        (priority.get(b.userId) ?? Number.MAX_SAFE_INTEGER),
+    );
+
+    const normalizedTarget = targetAccountEmail?.trim().toLowerCase() || null;
+
+    for (const row of orderedRows) {
       if (!row.credentials) continue;
       const context = `account:${row.userId}:google-drive`;
+      let accessToken: string | null = null;
       try {
         const tokens = decryptTokens<Tokens>(
           row.credentials,
@@ -105,20 +128,37 @@ export class GoogleDriveClient implements AssignmentDriveClient {
             })
             .where(eq(accountPlugins.id, row.id));
         }
-        return refreshed.accessToken;
+        accessToken = refreshed.accessToken;
       } catch {
         continue;
       }
+
+      if (!accessToken) continue;
+      const accountEmail = await this.resolveAccountEmail(row, accessToken);
+      if (normalizedTarget) {
+        if (accountEmail?.trim().toLowerCase() === normalizedTarget) {
+          return { accessToken, accountEmail };
+        }
+        continue;
+      }
+      return { accessToken, accountEmail };
     }
     return null;
   }
 
-  async getConnectedAccountEmail(
-    instructorUserIds: string[],
+  private async resolveAccountEmail(
+    row: {
+      id: string;
+      settings: Record<string, unknown> | null;
+    },
+    accessToken: string,
   ): Promise<string | null> {
-    const accessToken =
-      await this.resolveInstructorAccessToken(instructorUserIds);
-    if (!accessToken) return null;
+    const cached =
+      row.settings && typeof row.settings.accountEmail === 'string'
+        ? row.settings.accountEmail.trim()
+        : '';
+    if (cached) return cached;
+
     try {
       const response = await fetch(
         'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',
@@ -132,21 +172,48 @@ export class GoogleDriveClient implements AssignmentDriveClient {
       const json = (await response.json()) as {
         user?: { emailAddress?: string };
       };
-      return typeof json.user?.emailAddress === 'string'
-        ? json.user.emailAddress
-        : null;
+      const email =
+        typeof json.user?.emailAddress === 'string'
+          ? json.user.emailAddress.trim()
+          : '';
+      if (!email) return null;
+
+      await this.db
+        .update(accountPlugins)
+        .set({
+          settings: { ...(row.settings ?? {}), accountEmail: email },
+          updatedAt: new Date(),
+        })
+        .where(eq(accountPlugins.id, row.id))
+        .catch(() => undefined);
+
+      return email;
     } catch {
       return null;
     }
   }
 
+  async getConnectedAccountEmail(
+    instructorUserIds: string[],
+    options?: DriveLookupOptions,
+  ): Promise<string | null> {
+    const resolved = await this.resolveInstructorAccount(
+      instructorUserIds,
+      options?.targetAccountEmail,
+    );
+    return resolved?.accountEmail ?? null;
+  }
+
   async inspectFile(
     instructorUserIds: string[],
     fileId: string,
+    options?: DriveLookupOptions,
   ): Promise<DriveInspectOutcome> {
-    const accessToken =
-      await this.resolveInstructorAccessToken(instructorUserIds);
-    if (!accessToken) {
+    const resolved = await this.resolveInstructorAccount(
+      instructorUserIds,
+      options?.targetAccountEmail,
+    );
+    if (!resolved) {
       return {
         ok: false,
         reason: 'NOT_CONNECTED',
@@ -154,6 +221,7 @@ export class GoogleDriveClient implements AssignmentDriveClient {
           'The course instructor has not connected Google Drive yet. Ask your instructor to connect Google Drive or verify sharing.',
       };
     }
+    const { accessToken } = resolved;
 
     const url = new URL(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
@@ -221,16 +289,20 @@ export class GoogleDriveClient implements AssignmentDriveClient {
   async downloadFile(
     instructorUserIds: string[],
     fileId: string,
+    options?: DriveLookupOptions,
   ): Promise<DriveDownloadOutcome> {
-    const accessToken =
-      await this.resolveInstructorAccessToken(instructorUserIds);
-    if (!accessToken) {
+    const resolved = await this.resolveInstructorAccount(
+      instructorUserIds,
+      options?.targetAccountEmail,
+    );
+    if (!resolved) {
       return {
         ok: false,
         reason: 'NOT_CONNECTED',
         message: 'Google Drive is not connected for this course.',
       };
     }
+    const { accessToken } = resolved;
 
     const url = new URL(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,

@@ -62,23 +62,41 @@ try {
   let migratedContext, migratedCiphertext;
   for (const entry of journal.entries) {
     if (entry.tag === '0011_account_plugins') {
-      // Seed real legacy installations before the upgrade, including ambiguity.
-      await db.insert(schema.users).values({ id: migratedUser, email: 'migration@example.test', displayName: 'Migration', passwordHash: 'test-only', emailVerifiedAt: new Date() });
-      const legacy = await db.insert(schema.workspaces).values([
-        { name: 'Legacy one', slug: 'legacy-one', ownerId: migratedUser },
-        { name: 'Legacy two', slug: 'legacy-two', ownerId: migratedUser },
-      ]).returning();
+      // Seed real legacy installations before the upgrade using schema-0010 columns only,
+      // because later columns (e.g. classwork_enabled in 0013) do not exist at this point.
+      const { randomUUID } = await import('node:crypto');
       const { encryptTokens } = await import('../dist/modules/plugins/plugin-crypto.js');
-      migratedContext = `${legacy[0].id}:github:${migratedUser}`;
+      const legacyOneId = randomUUID();
+      const legacyTwoId = randomUUID();
+      await database.query(
+        `INSERT INTO "users" ("id", "email", "display_name", "password_hash", "email_verified_at")
+         VALUES ($1, $2, $3, $4, $5)`,
+        [migratedUser, 'migration@example.test', 'Migration', 'test-only', new Date()],
+      );
+      await database.query(
+        `INSERT INTO "workspaces" ("id", "name", "slug", "owner_id")
+         VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)`,
+        [legacyOneId, 'Legacy one', 'legacy-one', migratedUser, legacyTwoId, 'Legacy two', 'legacy-two', migratedUser],
+      );
+      migratedContext = `${legacyOneId}:github:${migratedUser}`;
       migratedCiphertext = encryptTokens({ accessToken: 'legacy-private-token' }, encryptionKey, migratedContext);
-      for (const workspace of legacy) {
-        await db.insert(schema.workspaceMembers).values({ workspaceId: workspace.id, userId: migratedUser, role: 'OWNER', status: 'ACTIVE', joinedAt: new Date() });
-        await db.insert(schema.workspacePlugins).values({ workspaceId: workspace.id, key: 'slack', enabled: true, connectedBy: migratedUser, credentials: 'ambiguous-legacy-ciphertext' });
+      for (const workspaceId of [legacyOneId, legacyTwoId]) {
+        await database.query(
+          `INSERT INTO "workspace_members" ("id", "workspace_id", "user_id", "role", "status", "joined_at")
+           VALUES ($1, $2, $3, 'OWNER', 'ACTIVE', $4)`,
+          [randomUUID(), workspaceId, migratedUser, new Date()],
+        );
+        await database.query(
+          `INSERT INTO "workspace_plugins" ("id", "workspace_id", "key", "enabled", "connected_by", "credentials")
+           VALUES ($1, $2, 'slack', true, $3, $4)`,
+          [randomUUID(), workspaceId, migratedUser, 'ambiguous-legacy-ciphertext'],
+        );
       }
-      await db.insert(schema.workspacePlugins).values([
-        { workspaceId: legacy[0].id, key: 'github', enabled: true, connectedBy: migratedUser, credentials: migratedCiphertext },
-        { workspaceId: legacy[0].id, key: 'time-tracking', enabled: true },
-      ]);
+      await database.query(
+        `INSERT INTO "workspace_plugins" ("id", "workspace_id", "key", "enabled", "connected_by", "credentials")
+         VALUES ($1, $2, 'github', true, $3, $4), ($5, $6, 'time-tracking', true, NULL, NULL)`,
+        [randomUUID(), legacyOneId, migratedUser, migratedCiphertext, randomUUID(), legacyOneId],
+      );
     }
     await database.exec(await readFile(new URL(`${entry.tag}.sql`, migrations), 'utf8'));
   }
@@ -118,7 +136,8 @@ try {
   await http.get(base).set('x-test-user', outsider).expect(200);
   const catalog = await http.get(base).set('x-test-user', viewer).expect(200);
   assert.equal(catalog.body.canManage, true);
-  assert.equal(catalog.body.plugins.length, 8);
+  assert.equal(catalog.body.plugins.length, 9);
+  assert.ok(catalog.body.plugins.some((plugin) => plugin.key === 'google-drive'));
   assert.equal(catalog.body.plugins.find((plugin) => plugin.key === 'custom-extensions').comingSoon, true);
   await http.put(`${base}/custom-extensions`).set('x-test-user', owner).send({ enabled: true }).expect(400);
   await http.put(`${base}/task-voting`).set('x-test-user', viewer).send({ enabled: true }).expect(200);

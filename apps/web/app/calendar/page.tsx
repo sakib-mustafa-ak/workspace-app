@@ -1,290 +1,321 @@
-'use client';
+"use client";
 
-import { useState, useEffect, useCallback } from 'react';
-import Image from 'next/image';
-import { tasksApi, type Task } from '@/lib/tasks';
-import { Calendar } from 'lucide-react';
+import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  RefreshCw,
+} from "lucide-react";
+import {
+  buildCalendarMonthGrid,
+  formatCalendarDayAriaLabel,
+  getTasksForCalendarDate,
+  isSameCalendarDay,
+  toLocalDay,
+} from "@/lib/calendar";
+import { tasksApi, type Task } from "@/lib/tasks";
 
-type CalendarDay = {
-  date: Date;
-  isCurrentMonth: boolean;
-  tasks: Task[];
-};
+const WEEK_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function CalendarPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [currentDate, setCurrentDate] = useState(new Date());
-  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [currentDate, setCurrentDate] = useState(() => toLocalDay(new Date()));
+  const [selectedDate, setSelectedDate] = useState<Date>(() =>
+    toLocalDay(new Date()),
+  );
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchTasks = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
-      setLoading(true);
       const allTasks = await tasksApi.listByUser(1000);
-      setTasks(allTasks.filter((t) => t.dueDate));
-    } catch (err) {
-      console.error('Failed to fetch tasks', err);
+      setTasks(allTasks.filter((t) => Boolean(t.dueDate)));
+    } catch {
+      setLoadError("Could not load tasks. Please try again.");
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchTasks();
+    void fetchTasks();
   }, [fetchTasks]);
 
-  const getDaysInMonth = (date: Date): CalendarDay[] => {
-    const year = date.getFullYear();
-    const month = date.getMonth();
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
-    const daysInMonth = lastDay.getDate();
-    const startingDayOfWeek = firstDay.getDay();
-
-    const days: CalendarDay[] = [];
-
-    // Add days from previous month
-    const prevMonthLastDay = new Date(year, month, 0).getDate();
-    for (let i = startingDayOfWeek - 1; i >= 0; i--) {
-      const date = new Date(year, month - 1, prevMonthLastDay - i);
-      days.push({
-        date,
-        isCurrentMonth: false,
-        tasks: getTasksForDate(date),
-      });
-    }
-
-    // Add days from current month
-    for (let day = 1; day <= daysInMonth; day++) {
-      const date = new Date(year, month, day);
-      days.push({
-        date,
-        isCurrentMonth: true,
-        tasks: getTasksForDate(date),
-      });
-    }
-
-    // Add days from next month
-    const remainingDays = 42 - days.length; // 6 rows * 7 days
-    for (let day = 1; day <= remainingDays; day++) {
-      const date = new Date(year, month + 1, day);
-      days.push({
-        date,
-        isCurrentMonth: false,
-        tasks: getTasksForDate(date),
-      });
-    }
-
-    return days;
-  };
-
-  const getTasksForDate = (date: Date): Task[] => {
-    return tasks.filter((task) => {
-      if (!task.dueDate) return false;
-      const taskDate = new Date(task.dueDate);
-      return (
-        taskDate.getFullYear() === date.getFullYear() &&
-        taskDate.getMonth() === date.getMonth() &&
-        taskDate.getDate() === date.getDate()
-      );
+  const navigateMonth = (direction: number) => {
+    setCurrentDate((prev) => {
+      const next = new Date(prev.getFullYear(), prev.getMonth() + direction, 1);
+      return next;
     });
   };
 
-  const isToday = (date: Date): boolean => {
-    const today = new Date();
-    return (
-      date.getFullYear() === today.getFullYear() &&
-      date.getMonth() === today.getMonth() &&
-      date.getDate() === today.getDate()
-    );
-  };
-
-  const navigateMonth = (direction: number) => {
-    const newDate = new Date(currentDate);
-    newDate.setMonth(newDate.getMonth() + direction);
-    setCurrentDate(newDate);
-  };
-
-  const days = getDaysInMonth(currentDate);
-  const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-  const selectedDateTasks = selectedDate ? getTasksForDate(selectedDate) : [];
+  const today = toLocalDay(new Date());
+  const days = buildCalendarMonthGrid(currentDate, tasks);
+  const selectedDateTasks = getTasksForCalendarDate(tasks, selectedDate);
 
   return (
-    <div className="relative flex h-full flex-col">
-      {/* Desktop background */}
-      <div className="relative inset-0">
-        <Image
-          src="/bg-desktop.webp"
-          alt=""
-          fill
-          className="object-cover"
-          priority
-          sizes="100vw"
-        />
-      </div>
-      <div className="pointer-events-none absolute inset-0 bg-surface-950/87" />
-      {/* Mobile background */}
-      <div className="relative inset-0 sm:hidden">
-        <Image
-          src="/bg-mobile.webp"
-          alt=""
-          fill
-          className="object-cover"
-          priority
-          sizes="100vw"
-        />
-      </div>
-      <div className="pointer-events-none absolute inset-0 bg-surface-950/87 sm:hidden" />
-      <header className="border-b border-surface-800 bg-surface-900/50 px-6 py-4">
-        <div className="flex items-center gap-3">
-          <Calendar size={20} className="text-primary-400" />
-          <h1 className="text-lg font-semibold text-surface-100">Calendar</h1>
-          <button
-            type="button"
-            onClick={() => { const today = new Date(); setCurrentDate(today); setSelectedDate(today); }}
-            className="gold-accent ml-auto rounded-lg px-3 py-1.5 text-xs font-medium"
+    <div className="flex min-h-full min-w-0 flex-1 flex-col overflow-x-hidden bg-surface-950 text-surface-100">
+      <header className="border-b border-surface-800 bg-surface-900/70 px-4 py-4 sm:px-6">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-surface-300 transition-colors hover:bg-surface-800 hover:text-surface-100 focus-visible:outline-2 focus-visible:outline-primary-400"
           >
-            Today
-          </button>
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Back to Personal</span>
+          </Link>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Calendar size={20} className="shrink-0 text-warm-300" aria-hidden="true" />
+            <h1 className="text-xl font-semibold tracking-tight text-surface-100">
+              Calendar
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Refresh tasks"
+              disabled={loading}
+              onClick={() => void fetchTasks()}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-surface-700 bg-surface-900 text-surface-300 hover:bg-surface-800 hover:text-surface-100 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-primary-400"
+            >
+              <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const nextToday = toLocalDay(new Date());
+                setCurrentDate(nextToday);
+                setSelectedDate(nextToday);
+              }}
+              className="gold-accent rounded-lg px-3.5 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-primary-400"
+            >
+              Today
+            </button>
+          </div>
         </div>
       </header>
 
-      <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
-        <div className="flex-1 overflow-auto p-4 sm:p-6">
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-500 border-t-transparent" />
+      <div className="flex min-w-0 flex-1 flex-col lg:flex-row">
+        <div className="min-w-0 flex-1 p-4 sm:p-6">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => navigateMonth(-1)}
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-surface-700 bg-surface-900 px-3 py-1.5 text-xs font-medium text-surface-200 transition-colors hover:bg-surface-800 focus-visible:outline-2 focus-visible:outline-primary-400"
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+              <span>Previous</span>
+            </button>
+            <h2 className="text-center text-base font-semibold text-surface-100 sm:text-lg">
+              {currentDate.toLocaleDateString("en-US", {
+                month: "long",
+                year: "numeric",
+              })}
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigateMonth(1)}
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-surface-700 bg-surface-900 px-3 py-1.5 text-xs font-medium text-surface-200 transition-colors hover:bg-surface-800 focus-visible:outline-2 focus-visible:outline-primary-400"
+            >
+              <span>Next</span>
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </div>
+
+          {loadError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-500/40 bg-red-500/10 p-6 text-center"
+            >
+              <p className="text-sm font-medium text-red-200">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void fetchTasks()}
+                className="mt-4 rounded-lg border border-red-400/50 bg-red-500/15 px-4 py-2 text-xs font-medium text-red-100 hover:bg-red-500/25 focus-visible:outline-2 focus-visible:outline-primary-400"
+              >
+                Retry
+              </button>
+            </div>
+          ) : loading && tasks.length === 0 ? (
+            <div
+              role="status"
+              className="flex items-center justify-center rounded-xl border border-surface-800 bg-surface-900/50 py-16"
+            >
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary-400 border-t-transparent" />
+              <span className="sr-only">Loading calendar tasks</span>
             </div>
           ) : (
-            <>
-              <div className="mb-4 flex items-center justify-between">
-                <button
-                  onClick={() => navigateMonth(-1)}
-                  className="rounded-lg px-3 py-1.5 text-sm text-surface-400 transition-colors hover:bg-surface-800 hover:text-surface-200"
+            <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl border border-surface-700 bg-surface-800">
+              {WEEK_DAYS.map((day) => (
+                <div
+                  key={day}
+                  className="bg-surface-900 px-1 py-2 text-center text-[11px] font-semibold uppercase tracking-wide text-surface-300 sm:px-2 sm:text-xs"
                 >
-                  Previous
-                </button>
-                <h2 className="text-base font-medium text-surface-200 sm:text-lg">
-                  {currentDate.toLocaleDateString('en-US', {
-                    month: 'long',
-                    year: 'numeric',
-                  })}
-                </h2>
-                <button
-                  onClick={() => navigateMonth(1)}
-                  className="rounded-lg px-3 py-1.5 text-sm text-surface-400 transition-colors hover:bg-surface-800 hover:text-surface-200"
-                >
-                  Next
-                </button>
-              </div>
+                  {day}
+                </div>
+              ))}
 
-              <div className="grid grid-cols-7 gap-px rounded-lg border border-surface-800 bg-surface-800">
-                {weekDays.map((day) => (
-                  <div
-                    key={day}
-                    className="bg-surface-900 px-1 py-1.5 text-center text-caption font-medium text-surface-500 sm:px-2 sm:py-2 sm:text-xs"
-                  >
-                    {day}
-                  </div>
-                ))}
+              {days.map((day) => {
+                const isSelected = isSameCalendarDay(selectedDate, day.date);
+                const isTodayDay = isSameCalendarDay(today, day.date);
 
-                {days.map((day, index) => (
+                return (
                   <button
-                    key={index}
+                    key={day.key}
+                    type="button"
+                    data-calendar-day={day.key}
+                    aria-label={formatCalendarDayAriaLabel(
+                      day.date,
+                      day.tasks.length,
+                    )}
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedDate(day.date)}
-                    className={`relative min-h-[50px] bg-surface-900 p-1 text-left transition-colors hover:bg-surface-800/50 sm:min-h-[80px] sm:p-2 ${
-                      !day.isCurrentMonth ? 'opacity-40' : ''
+                    className={`relative flex min-h-[54px] flex-col items-start justify-start p-1.5 text-left transition-colors focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-primary-400 sm:min-h-[84px] sm:p-2 ${
+                      day.isCurrentMonth
+                        ? "bg-surface-900 hover:bg-surface-800/80"
+                        : "bg-surface-950/90 hover:bg-surface-900/80"
                     } ${
-                      selectedDate?.getTime() === day.date.getTime()
-                        ? 'bg-surface-800 ring-1 ring-primary-500'
-                        : ''
+                      isSelected
+                        ? "bg-surface-800 ring-2 ring-inset ring-warm-400"
+                        : ""
                     }`}
                   >
-                    <div
-                      className={`mb-0.5 text-caption sm:mb-1 sm:text-xs ${
-                        isToday(day.date)
-                          ? 'flex h-4 w-4 items-center justify-center rounded-full bg-primary-500 text-white sm:h-5 sm:w-5'
-                          : 'text-surface-400'
+                    <span
+                      className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-xs font-medium ${
+                        isTodayDay
+                          ? "bg-warm-400 font-semibold text-surface-950"
+                          : day.isCurrentMonth
+                            ? "text-surface-100"
+                            : "text-surface-500"
                       }`}
                     >
                       {day.date.getDate()}
-                    </div>
+                    </span>
+
                     {day.tasks.length > 0 && (
-                      <div className="space-y-0.5">
-                        {day.tasks.slice(0, 2).map((task) => (
-                          <div
-                            key={task.id}
-                            className="hidden truncate rounded bg-primary-500/20 px-1 py-0.5 text-caption text-primary-300 sm:block"
-                          >
-                            {task.title}
-                          </div>
-                        ))}
-                        {day.tasks.length > 0 && (
-                          <div className="text-caption text-surface-500">
-                            {day.tasks.length > 2 ? `+${day.tasks.length - 2}` : day.tasks.length === 1 ? '' : day.tasks.length}
-                          </div>
-                        )}
-                      </div>
+                      <>
+                        {/* Mobile (360px): always show a clear indicator even when a day has 1 task */}
+                        <span
+                          data-task-indicator="true"
+                          className="mt-1 inline-flex items-center gap-1 rounded-full border border-warm-400/40 bg-warm-400/20 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-warm-200 sm:hidden"
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-warm-300"
+                            aria-hidden="true"
+                          />
+                          <span>{day.tasks.length}</span>
+                        </span>
+
+                        {/* Desktop: readable task title chips */}
+                        <div className="mt-1 hidden w-full space-y-1 sm:block">
+                          {day.tasks.slice(0, 2).map((task) => (
+                            <div
+                              key={task.id}
+                              className="truncate rounded border border-primary-500/30 bg-primary-500/20 px-1.5 py-0.5 text-[11px] font-medium text-primary-200"
+                            >
+                              {task.title}
+                            </div>
+                          ))}
+                          {day.tasks.length > 2 && (
+                            <div className="px-0.5 text-[11px] font-medium text-surface-300">
+                              +{day.tasks.length - 2} more
+                            </div>
+                          )}
+                        </div>
+                      </>
                     )}
                   </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="w-full border-t border-surface-800 bg-surface-900/50 p-4 sm:w-80 sm:border-l sm:border-t-0 lg:w-80">
-          <h3 className="mb-3 text-sm font-medium text-surface-300">
-            {selectedDate
-              ? selectedDate.toLocaleDateString('en-US', {
-                  weekday: 'long',
-                  month: 'long',
-                  day: 'numeric',
-                })
-              : 'Select a date'}
-          </h3>
-          {selectedDate && (
-            <div className="space-y-2">
-              {selectedDateTasks.length === 0 ? (
-                <p className="text-xs text-surface-500">No tasks due</p>
-              ) : (
-                selectedDateTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="rounded-lg border border-surface-800 bg-surface-800/50 p-3"
-                  >
-                    <p className="text-sm text-surface-200">{task.title}</p>
-                    <div className="mt-1 flex items-center gap-2">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-caption font-medium ${
-                          task.status === 'DONE'
-                            ? 'bg-green-500/20 text-green-400'
-                            : task.status === 'IN_PROGRESS'
-                            ? 'bg-yellow-500/20 text-yellow-400'
-                            : 'bg-surface-700 text-surface-300'
-                        }`}
-                      >
-                        {task.status}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-caption font-medium ${
-                          task.priority === 'HIGH'
-                            ? 'bg-red-500/20 text-red-400'
-                            : task.priority === 'MEDIUM'
-                            ? 'bg-yellow-500/20 text-yellow-400'
-                            : 'bg-surface-700 text-surface-300'
-                        }`}
-                      >
-                        {task.priority}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              )}
+                );
+              })}
             </div>
           )}
         </div>
+
+        <aside
+          aria-label="Selected day tasks"
+          className="w-full shrink-0 border-t border-surface-800 bg-surface-900/70 p-4 sm:p-5 lg:w-80 lg:border-l lg:border-t-0"
+        >
+          <h3 className="mb-3 text-sm font-semibold text-surface-100">
+            {selectedDate.toLocaleDateString("en-US", {
+              weekday: "long",
+              month: "long",
+              day: "numeric",
+            })}
+          </h3>
+
+          {loadError ? (
+            <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3">
+              <p className="text-xs text-red-200">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void fetchTasks()}
+                className="mt-2 rounded border border-red-400/40 px-2.5 py-1 text-xs font-medium text-red-100 hover:bg-red-500/20"
+              >
+                Retry
+              </button>
+            </div>
+          ) : loading && tasks.length === 0 ? (
+            <p className="text-xs text-surface-400">Loading tasks…</p>
+          ) : selectedDateTasks.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-surface-700 bg-surface-950/60 px-3 py-4 text-xs text-surface-300">
+              No tasks due
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {selectedDateTasks.map((task) => (
+                <div
+                  key={task.id}
+                  data-calendar-task-card="true"
+                  className="rounded-lg border border-surface-700 bg-surface-800/80 p-3"
+                >
+                  <p className="break-words text-sm font-medium text-surface-100">
+                    {task.title}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        task.status === "DONE"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : task.status === "IN_PROGRESS"
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-surface-700 text-surface-200"
+                      }`}
+                    >
+                      {task.status}
+                    </span>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        task.priority === "HIGH" || task.priority === "CRITICAL"
+                          ? "bg-red-500/20 text-red-300"
+                          : task.priority === "MEDIUM"
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-surface-700 text-surface-200"
+                      }`}
+                    >
+                      {task.priority}
+                    </span>
+                    <Link
+                      href={`/workspaces/${task.workspaceId}/boards/${task.boardId}`}
+                      className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-warm-300 hover:underline focus-visible:outline-2 focus-visible:outline-primary-400"
+                    >
+                      <span>Open board</span>
+                      <ExternalLink size={11} aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );

@@ -31,6 +31,7 @@ const mockMember: WorkspaceMemberWithUser = {
   joinedAt: new Date(),
   deletedAt: null,
   invitationId: null,
+  studentId: null,
   user: null,
   createdAt: new Date(),
   updatedAt: new Date(),

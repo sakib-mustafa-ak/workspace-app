@@ -29,11 +29,11 @@ export class PluginProviderService {
   constructor(@Inject(ConfigService) private readonly config: ConfigService) {}
 
   private settings(provider: Provider): ProviderConfig {
-    return (
-      this.config.get<ProviderConfig>(
-        `plugins.${provider === 'google-calendar' ? 'google' : provider}`,
-      ) ?? {}
-    );
+    const key =
+      provider === 'google-calendar' || provider === 'google-drive'
+        ? 'google'
+        : provider;
+    return this.config.get<ProviderConfig>(`plugins.${key}`) ?? {};
   }
 
   ready(provider: Provider) {
@@ -80,7 +80,9 @@ export class PluginProviderService {
         ? 'channels:read,chat:write'
         : provider === 'google-calendar'
           ? 'https://www.googleapis.com/auth/calendar.events.readonly'
-          : '',
+          : provider === 'google-drive'
+            ? 'https://www.googleapis.com/auth/drive.readonly'
+            : '',
     );
     if (provider !== 'slack') {
       url.searchParams.set(
@@ -89,7 +91,7 @@ export class PluginProviderService {
       );
       url.searchParams.set('code_challenge_method', 'S256');
     }
-    if (provider === 'google-calendar') {
+    if (provider === 'google-calendar' || provider === 'google-drive') {
       url.searchParams.set('access_type', 'offline');
       url.searchParams.set('prompt', 'consent');
     }

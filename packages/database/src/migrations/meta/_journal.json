@@ -99,6 +99,13 @@
       "when": 1798560000000,
       "tag": "0013_classwork_posts",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798646400000,
+      "tag": "0014_assignment_submissions",
+      "breakpoints": true
     }
   ]
 }

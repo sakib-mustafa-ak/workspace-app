@@ -107,6 +107,7 @@ export async function seedDemoCourse(
       userId: studentId,
       role: 'VIEWER',
       status: 'ACTIVE',
+      studentId: '00142',
       joinedAt: now,
       deletedAt: null,
     },

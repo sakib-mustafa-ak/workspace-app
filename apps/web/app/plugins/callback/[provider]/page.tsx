@@ -30,7 +30,13 @@ export default function PluginCallbackPage() {
         );
       if (
         !stored ||
-        !["github", "slack", "google-calendar", "notion"].includes(provider) ||
+        ![
+          "github",
+          "slack",
+          "google-calendar",
+          "google-drive",
+          "notion",
+        ].includes(provider) ||
         stored.scope !== "account" ||
         stored.state !== params.get("state") ||
         Date.now() - stored.createdAt > 10 * 60_000 ||
@@ -72,7 +78,9 @@ export default function PluginCallbackPage() {
         Finish connecting{" "}
         {provider === "google-calendar"
           ? "Google Calendar"
-          : provider === "github"
+          : provider === "google-drive"
+            ? "Google Drive"
+            : provider === "github"
             ? "GitHub"
             : provider === "slack"
               ? "Slack"

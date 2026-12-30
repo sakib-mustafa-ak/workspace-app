@@ -62,6 +62,17 @@ export const PLUGIN_CATALOG = [
     setupKeys: ['PLUGIN_GOOGLE_CLIENT_ID', 'PLUGIN_GOOGLE_CLIENT_SECRET'],
   },
   {
+    key: 'google-drive',
+    name: 'Google Drive',
+    category: 'integration',
+    description:
+      'Inspect and download privately shared student assignment files (PDF/ZIP) using read-only Drive access.',
+    permissions: [
+      'Read privately shared student assignment files (drive.readonly)',
+    ],
+    setupKeys: ['PLUGIN_GOOGLE_CLIENT_ID', 'PLUGIN_GOOGLE_CLIENT_SECRET'],
+  },
+  {
     key: 'notion',
     name: 'Notion',
     category: 'integration',
@@ -84,8 +95,15 @@ export const PLUGIN_CATALOG = [
   },
 ] as const;
 
-export type Provider = 'github' | 'slack' | 'google-calendar' | 'notion';
+export type Provider =
+  | 'github'
+  | 'slack'
+  | 'google-calendar'
+  | 'google-drive'
+  | 'notion';
 export const GITHUB_REPOSITORY_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/;
 export const isProvider = (key: string): key is Provider =>
-  ['github', 'slack', 'google-calendar', 'notion'].includes(key);
+  ['github', 'slack', 'google-calendar', 'google-drive', 'notion'].includes(
+    key,
+  );

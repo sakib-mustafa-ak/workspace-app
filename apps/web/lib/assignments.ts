@@ -15,7 +15,7 @@ export interface AssignmentSummary {
   instructions: string;
   dueAt: string;
   dueTimezone: string;
-  driveAccountEmail: string | null;
+  driveAccountEmail?: string | null;
   createdAt: string;
   submittedCount?: number;
   readyCount?: number;

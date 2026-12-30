@@ -807,6 +807,20 @@ try {
   const hw2Id = hw2Res.body.data.id;
   assert.equal(hw2Res.body.data.driveAccountEmail, 'prof.b.drive@example.edu');
 
+  const hw2StudentListConnected = await request(server)
+    .get(basePath)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  for (const item of hw2StudentListConnected.body.data.assignments) {
+    assert.equal('driveAccountEmail' in item, false);
+  }
+  assert.equal(
+    JSON.stringify(hw2StudentListConnected.body).includes(
+      'prof.b.drive@example.edu',
+    ),
+    false,
+  );
+
   const hw2StudentDetail = await request(server)
     .get(`${basePath}/${hw2Id}`)
     .set('x-test-user', sPdfId)
@@ -857,6 +871,26 @@ try {
     disconnectedStudentDetail.body.data.assignment.driveAccountEmail,
     null,
   );
+  assert.equal(
+    JSON.stringify(disconnectedStudentDetail.body).includes(
+      'prof.b.drive@example.edu',
+    ),
+    false,
+  );
+
+  const disconnectedStudentList = await request(server)
+    .get(basePath)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  for (const item of disconnectedStudentList.body.data.assignments) {
+    assert.equal('driveAccountEmail' in item, false);
+  }
+  assert.equal(
+    JSON.stringify(disconnectedStudentList.body).includes(
+      'prof.b.drive@example.edu',
+    ),
+    false,
+  );
 
   const disconnectedInstDetail = await request(server)
     .get(`${basePath}/${hw2Id}`)
@@ -894,6 +928,37 @@ try {
     'RECONNECT_REQUIRED',
   );
   assert.equal(changedInstDetail.body.data.facultyDriveEmail, null);
+
+  const changedStudentDetail = await request(server)
+    .get(`${basePath}/${hw2Id}`)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  assert.equal(
+    changedStudentDetail.body.data.driveConnectionStatus,
+    'RECONNECT_REQUIRED',
+  );
+  assert.equal(changedStudentDetail.body.data.facultyDriveEmail, null);
+  assert.equal(changedStudentDetail.body.data.assignment.driveAccountEmail, null);
+  assert.equal(
+    JSON.stringify(changedStudentDetail.body).includes(
+      'prof.b.drive@example.edu',
+    ),
+    false,
+  );
+
+  const changedStudentList = await request(server)
+    .get(basePath)
+    .set('x-test-user', sPdfId)
+    .expect(200);
+  for (const item of changedStudentList.body.data.assignments) {
+    assert.equal('driveAccountEmail' in item, false);
+  }
+  assert.equal(
+    JSON.stringify(changedStudentList.body).includes(
+      'prof.b.drive@example.edu',
+    ),
+    false,
+  );
 
   // Restoring the bound Google account returns HW2 to CONNECTED
   connectedEmails.set(instructorBId, 'prof.b.drive@example.edu');

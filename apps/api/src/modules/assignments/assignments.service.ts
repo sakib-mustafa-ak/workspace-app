@@ -56,7 +56,7 @@ export interface AssignmentSummaryView {
   instructions: string;
   dueAt: string;
   dueTimezone: string;
-  driveAccountEmail: string | null;
+  driveAccountEmail?: string | null;
   createdAt: string;
   submittedCount?: number;
   readyCount?: number;
@@ -252,7 +252,6 @@ export class AssignmentsService {
           instructions: a.instructions,
           dueAt: a.dueAt.toISOString(),
           dueTimezone: a.dueTimezone,
-          driveAccountEmail: a.driveAccountEmail,
           createdAt: a.createdAt.toISOString(),
           mySubmissionStatus: computeTimingStatus(
             mine?.submittedAt ?? null,
